@@ -89,6 +89,7 @@
     "@ngrx-toolkit/core": "^22.0.1",
     "@ngrx/signals": "^22.0.1",
     "@ngrx/store": "^22.0.1",
+    "@platformatic/kafka": "2.15.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "cookie-parser": "^1.4.7",
