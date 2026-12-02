@@ -8,16 +8,17 @@ apps/
   backend/       NestJS services, one folder each:
     orders-service/    orders, the order-status timer
     auth-service/      login, logout, me; signs the JWT cookie
-    menu-service/      menu, categories, dishes, discount; sends menu events to the gateway
+    menu-service/      menu, categories, dishes, discount; sends menu events to the gateway and, through its outbox, to Kafka
     realtime-gateway/  @Sse(), EventBus (in-memory, RxJS); no database
 libs/
   backend/
     auth/        JwtAuthModule, guards, decorators: JWT verification for every backend service
     events/      EventPublisher: POST events to the gateway
+    outbox/      OutboxModule: transactional outbox and its relay to Kafka
   shared/
     api-types/   API types shared by frontend and backend: DTOs, contracts, event payloads
   database/      Prisma schema, migrations, PrismaService, seed — backend only
-docker-compose.yml   PostgreSQL
+docker-compose.yml   PostgreSQL, Kafka (kafka-init creates the topics), kafka-ui
 ```
 
 ```
@@ -27,6 +28,7 @@ apps/frontend ──/api/auth────► apps/backend/auth-service
 apps/frontend ──/api/menu, /api/discount──► apps/backend/menu-service
 apps/backend/orders-service ──POST /internal/order-pricing──► apps/backend/menu-service
 apps/backend/menu-service, apps/backend/orders-service ──POST /internal/events──► apps/backend/realtime-gateway (EventBus → SSE)
+apps/backend/menu-service ──menu.outbox → OutboxRelay──► Kafka topic menu.events (no consumer yet)
 apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-service ──► libs/backend/auth
 apps/frontend ──► libs/shared/api-types ◄── the backend services
 apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-service ──► libs/database ──Prisma Client──► PostgreSQL
@@ -40,11 +42,12 @@ apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-servic
 | `menu-service`     | `apps/backend/menu-service`     | —                              |
 | `realtime-gateway` | `apps/backend/realtime-gateway` | —                              |
 | `backend-events`   | `libs/backend/events`           | `@restaurant/backend-events`   |
+| `backend-outbox`   | `libs/backend/outbox`           | `@restaurant/backend-outbox`   |
 | `backend-auth`     | `libs/backend/auth`             | `@restaurant/backend-auth`     |
 | `shared-api-types` | `libs/shared/api-types`         | `@restaurant/shared-api-types` |
 | `database`         | `libs/database`                 | `@restaurant/database`         |
 
-`pnpm start` runs `nx serve frontend`. That task first starts `orders-service:serve`, `auth-service:serve`, `menu-service:serve` and `realtime-gateway:serve`; each builds its app (generating the Prisma Client) and runs `database:prisma-seed`. The seed depends on `prisma-roles` (the services' role passwords), which depends on `prisma-migrate-deploy`, which depends on `postgres-up` (`docker compose up -d --wait`). So one command starts PostgreSQL, applies migrations, seeds the database and only then starts the servers. Every database target that needs a running database (`prisma-migrate`, `prisma-migrate-deploy`, `prisma-reset`, `prisma-studio`) also depends on `postgres-up`.
+`pnpm start` runs `nx serve frontend`. That task first starts `orders-service:serve`, `auth-service:serve`, `menu-service:serve` and `realtime-gateway:serve`; each builds its app (generating the Prisma Client) and runs `database:prisma-seed`. The seed depends on `prisma-roles` (the services' role passwords), which depends on `prisma-migrate-deploy`, which depends on `postgres-up` (`docker compose up -d --wait`, which also starts Kafka, creates its topics and starts kafka-ui). So one command starts PostgreSQL, applies migrations, seeds the database and only then starts the servers. Every database target that needs a running database (`prisma-migrate`, `prisma-migrate-deploy`, `prisma-reset`, `prisma-studio`) also depends on `postgres-up`.
 
 ## Module boundaries
 
@@ -70,6 +73,16 @@ The frontend cannot import `@restaurant/database`: lint fails if it does. Prisma
 - On shutdown `EventBus` completes, which ends open streams, and the gateway is created with `forceCloseConnections`, so `app.close()` doesn't wait for keep-alive sockets of connected clients.
 - `menu.*` events are published by the admin menu endpoints in menu-service (`apps/backend/menu-service/src/app/menu/categories/`, `dishes/`) through `EventPublisher` and go to every client. A failed send is logged, not thrown: the change is committed, and a client that missed it reloads the snapshot when its stream reconnects. `order.*` events are published by `apps/backend/orders-service/src/app/orders/` (also through `EventPublisher`) and go only to the order's owner and to admins. `EventsService` does this filtering with a `switch` over every event type, so a new type does not compile until it is handled; the stream reads the auth cookie once on connect, which is why clients reconnect after login and logout.
 
+## Kafka and the transactional outbox
+
+Stage B of [microservices.md](microservices.md#stage-b-kafka) has started: menu events go to Kafka as well, through a transactional outbox. The gateway still gets them over HTTP; nothing reads the topic yet.
+
+- **Writing.** menu-service changes a category or a dish and creates a `MenuOutboxEvent` with the same transaction client (`tx.menuOutboxEvent.create({ data: menuOutboxEvent(event) })`, `menu-events.ts`) inside the same `prisma.$transaction`, so the row in `menu.outbox` and the change are committed together or not at all. After the commit it still posts the event to the gateway over HTTP.
+- **Relaying.** `OutboxRelay` runs in the service (`OutboxModule.forRoot({ schema, clientId, table })`, where `table` picks the service's outbox model, e.g. `(db) => db.menuOutboxEvent`; the relay works through the `OutboxTable` interface that every such model fits, with Prisma calls and no SQL except the advisory lock). Every 5 s, in one transaction, it takes `pg_try_advisory_xact_lock` on the table name, reads up to 100 unsent rows in `id` order, sends them with an idempotent producer (`acks` all) and sets `sentAt`. The lock lets one replica relay at a time, so events leave in order; a full batch is followed by the next one right away. Sent rows are deleted after a day.
+- **Messages.** Topic `menu.events` (3 partitions, created by `kafka-init` in `docker-compose.yml`; broker auto-creation is off). The key is the id of the changed category or dish, so one entity's events stay in one partition and in order; the value is the `ServerEvent` JSON; headers `eventId` (the outbox row id), `type`, `occurredAt`. Topic names are `KafkaTopic` in `libs/shared/api-types/src/lib/internal.ts`.
+- **Guarantees.** At least once: a crash between the send and the commit sends the batch again, so consumers must deduplicate by `eventId`. While Kafka is down the service keeps working; the relay logs one warning per outage and sends the waiting rows when Kafka is back. Without `KAFKA_BROKERS` the relay does not start and rows wait in the table (this is the case in prod until Kafka runs there).
+- **Client.** `@platformatic/kafka`: pure JavaScript, so the images keep `--no-optional` (its native CRC32 is optional, with a WASM fallback). It is ESM-only; the CommonJS bundles load it through `require()` of ES modules, which Node 22.12+ supports.
+
 ## Environment variables
 
 | File           | In git  | Purpose                                                                                                          |
@@ -86,9 +99,11 @@ The frontend cannot import `@restaurant/database`: lint fails if it does. Prisma
 
 - Run the Prisma CLI only through `pnpm db:*` (that is, through Nx), not as `prisma ...` directly. Prisma 7 does not read `.env` on its own: `prisma.config.ts` takes `DATABASE_URL` from the environment, and Nx provides it.
 - `pnpm db:seed` runs `libs/database/src/seed/seed.ts` (data in `users.ts`, `menu.ts` and `orders.ts` next to it). It upserts the local users, creates the menu only when the database has no categories (so admin changes are kept), and resets six demo orders to their seeded statuses and times on every run, so the orders page starts with every status; the backend timer then moves the active ones on. It is safe to re-run. For a clean start run `pnpm db:reset` (drops all data and reapplies migrations; Prisma 7 does not seed automatically), then `pnpm db:seed`.
-- Migrations generated by Prisma are never edited by hand. Workflow: change `schema.prisma` → `pnpm db:migrate --name <change>` → commit the schema with the generated migration. Things Prisma cannot model (CHECK constraints, partial indexes) go into a separate migration created empty with `pnpm db:migrate --create-only --name <change>`, written by hand, starting with a `-- Hand-written` comment, and committed separately. Editing an already applied migration changes its checksum and breaks `migrate dev` for everyone who applied it.
+- Migrations generated by Prisma are never edited by hand. Workflow: change `schema.prisma` → `pnpm db:migrate --name <change>` → commit the schema with the generated migration. Things Prisma cannot model (CHECK constraints, grants) go into a separate migration created empty with `pnpm db:migrate --create-only --name <change>`, written by hand, starting with a `-- Hand-written` comment, and committed separately. Editing an already applied migration changes its checksum and breaks `migrate dev` for everyone who applied it.
 - Database roles: migrations, the seed and Prisma Studio connect as the owner (`DATABASE_URL`). Every service connects as its own role (`auth_service`, `menu_service`, `orders_service`, URL in `<SERVICE>_DATABASE_URL`, passed to `DatabaseModule.forRoot`) with `SELECT`, `INSERT`, `UPDATE`, `DELETE` on its own schema only; reading another schema fails with `permission denied`. The roles and grants come from the hand-written migration `service_db_roles` (`ALTER DEFAULT PRIVILEGES` covers tables of later migrations); roles exist on the whole server, so it creates them only if missing (the shadow database of `migrate dev` runs it again). Passwords are not in git: `libs/database/scripts/set-role-passwords.mjs` sets them from `*_SERVICE_DB_PASSWORD` after the migrations (`pnpm db:roles`, part of `pnpm start`; the migrate image does the same).
-- Schema conventions: every model has `@@map` to a plural snake_case table (`users`, `order_items`) and `@@schema` to the Postgres schema of the service that owns it: `auth` (`users`), `menu` (`categories`, `dishes`), `orders` (`orders`, `order_items`); enums too. Only `_prisma_migrations` stays in `public`. A service reads and writes only its own schema; relations (foreign keys) exist only inside one schema, ids across schemas are plain columns (see [microservices.md](microservices.md#data-ownership)).
+- Sequences: an autoincrement column (`BIGSERIAL`, like `menu.outbox.id`) takes its default from a sequence, and rights on a sequence are separate from rights on its table. The hand-written migration `service_roles_use_sequences` grants each role `USAGE` (`nextval` only) on the sequences of its schema, including future ones through `ALTER DEFAULT PRIVILEGES`; it was applied before the first table with a sequence.
+- Partial indexes come from `schema.prisma` (`@@index([id], where: { sentAt: null })`, preview feature `partialIndexes`), not from hand-written SQL: Prisma would drop an index it does not know.
+- Schema conventions: every model has `@@map` to a plural snake_case table (`users`, `order_items`) and `@@schema` to the Postgres schema of the service that owns it: `auth` (`users`), `menu` (`categories`, `dishes`, `outbox`), `orders` (`orders`, `order_items`); enums too. Only `_prisma_migrations` stays in `public`. A service reads and writes only its own schema; relations (foreign keys) exist only inside one schema, ids across schemas are plain columns (see [microservices.md](microservices.md#data-ownership)).
 - Moving a table between schemas: Prisma would drop and re-create it, so the move is a hand-written migration (`ALTER TABLE ... SET SCHEMA`) created empty and applied **before** `@@schema` changes in `schema.prisma`; then `pnpm db:migrate` must answer `Already in sync`.
 - A new required column on a table with data: expand → backfill → contract, three migrations: generated (nullable column), hand-written (`UPDATE`), generated (`NOT NULL`). Example: `orders.userName`.
 - The `prisma-generate` target sets its own mock `DATABASE_URL` (in `libs/database/project.json`). Generation never connects to the database, but `env('DATABASE_URL')` requires the variable to be set. With the mock, generation works without `.env`: in `postinstall` before `pnpm env:init`, in CI and in Docker builds.

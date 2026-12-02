@@ -5,13 +5,13 @@
 | Command             | Description                                    |
 | ------------------- | ---------------------------------------------- |
 | `pnpm env:init`     | Create `.env` from `.env.example` if missing   |
-| `pnpm start`        | PostgreSQL, migrations, seed, then dev servers |
+| `pnpm start`        | Docker services, migrations, seed, dev servers |
 | `pnpm build`        | Build all projects                             |
 | `pnpm test`         | Run Vitest for all projects                    |
 | `pnpm lint`         | Run ESLint for all projects                    |
 | `pnpm format`       | Format files with Prettier                     |
 | `pnpm format:check` | Check formatting                               |
-| `pnpm db:up`        | Start PostgreSQL in Docker                     |
+| `pnpm db:up`        | Start PostgreSQL and Kafka in Docker           |
 | `pnpm db:generate`  | `prisma generate`                              |
 | `pnpm db:migrate`   | `prisma migrate dev`: create/apply a migration |
 | `pnpm db:deploy`    | `prisma migrate deploy`                        |
@@ -63,6 +63,22 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod down    # add -v 
 
   A variable set in the shell wins over the root `.env` that Nx loads; `--excludeTaskDependencies` skips `postgres-up` and `prisma-migrate-deploy`, which target the development database.
 
+## Kafka
+
+`docker-compose.yml` runs one Kafka node (KRaft, no ZooKeeper) next to PostgreSQL; `pnpm start` and `pnpm db:up` start it.
+
+- Services on the host connect to `localhost:9092` (`KAFKA_BROKERS`); containers use `kafka:29092`.
+- `kafka-init` creates the topics and exits; a new topic goes into its command. Brokers do not create topics on first use.
+- kafka-ui at http://localhost:8090 shows topics, partitions, messages with keys and headers, and consumer groups.
+- From the command line (Git Bash needs `MSYS_NO_PATHCONV=1`, or it rewrites `/opt/...`):
+
+  ```bash
+  docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+    --topic menu.events --from-beginning --property print.key=true --property print.headers=true
+  ```
+
+- Without `KAFKA_BROKERS` menu-service still works; its events wait in `menu.outbox`. `docker-compose.prod.yml` has no Kafka yet.
+
 ## Configuration
 
 `.env.example` is the committed template with local development defaults; `.env` is your git-ignored local copy. Notable variables:
@@ -87,4 +103,5 @@ If `pnpm env:init` doesn't work, copy `.env.example` to `.env` in the project ro
 Other common issues:
 
 - `pnpm start` fails at `database:postgres-up`: Docker is not running.
+- `Could not relay menu.outbox` in the menu-service log: Kafka is down or still starting; the events are sent when it is up.
 - `Port 4200 is already in use` (or 3000, 3001, 9229, 9230): a dev server from an earlier run is still alive; stop it first.
