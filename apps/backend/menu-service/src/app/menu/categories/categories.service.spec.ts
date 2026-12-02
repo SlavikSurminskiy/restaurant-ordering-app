@@ -5,7 +5,11 @@ import { vi } from 'vitest';
 
 import { EventPublisher } from '@restaurant/backend-events';
 import { Prisma, PrismaErrorCode, PrismaService } from '@restaurant/database';
-import { Category, MenuEventType } from '@restaurant/shared-api-types';
+import {
+  Category,
+  KafkaTopic,
+  MenuEventType,
+} from '@restaurant/shared-api-types';
 
 import { CATEGORY_SELECT } from '../menu.constants';
 
@@ -39,6 +43,24 @@ describe(CategoriesService.name, () => {
       expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
         type: MenuEventType.CategoryUpserted,
         category,
+      });
+    });
+
+    it('should write the event into the outbox in the same transaction, keyed by the category', async () => {
+      const category = Arrange.createCategory();
+      const spies = Arrange.createSpies();
+      spies.prismaMock.category.create.mockResolvedValue(category);
+      const service = await Arrange.setup(spies);
+
+      await service.create({ name: category.name });
+
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: {
+          topic: KafkaTopic.MenuEvents,
+          key: category.id,
+          type: MenuEventType.CategoryUpserted,
+          payload: { type: MenuEventType.CategoryUpserted, category },
+        },
       });
     });
   });
@@ -137,6 +159,7 @@ describe(CategoriesService.name, () => {
       await expect(
         service.delete(Arrange.createCategory().id),
       ).rejects.toBeInstanceOf(ConflictException);
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
       expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
 
@@ -155,8 +178,10 @@ describe(CategoriesService.name, () => {
 
 interface Spies {
   prismaMock: {
+    $transaction: Mock;
     category: { create: Mock; update: Mock; delete: Mock };
   };
+  outboxEventMock: { create: Mock };
   eventPublisherMock: { publish: Mock };
 }
 
@@ -174,14 +199,29 @@ const Arrange = {
   },
 
   createSpies(): Spies {
-    return {
-      prismaMock: {
-        category: {
-          create: vi.fn(),
-          update: vi.fn(),
-          delete: vi.fn().mockResolvedValue({}),
-        },
+    const prismaMock: Spies['prismaMock'] = {
+      $transaction: vi.fn(),
+      category: {
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn().mockResolvedValue({}),
       },
+    };
+
+    const outboxEventMock = { create: vi.fn().mockResolvedValue({}) };
+
+    const txMock = {
+      category: prismaMock.category,
+      menuOutboxEvent: outboxEventMock,
+    };
+
+    prismaMock.$transaction.mockImplementation(
+      (callback: (tx: unknown) => unknown) => callback(txMock),
+    );
+
+    return {
+      prismaMock,
+      outboxEventMock,
       eventPublisherMock: { publish: vi.fn().mockResolvedValue(undefined) },
     };
   },
