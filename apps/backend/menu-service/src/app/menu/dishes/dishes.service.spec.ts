@@ -5,7 +5,7 @@ import { vi } from 'vitest';
 
 import { EventPublisher } from '@restaurant/backend-events';
 import { Prisma, PrismaErrorCode, PrismaService } from '@restaurant/database';
-import { Dish, MenuEventType } from '@restaurant/shared-api-types';
+import { Dish, KafkaTopic, MenuEventType } from '@restaurant/shared-api-types';
 
 import { DISH_SELECT } from '../menu.constants';
 
@@ -40,6 +40,27 @@ describe(DishesService.name, () => {
       expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
         type: MenuEventType.DishUpserted,
         dish: { id, ...request },
+      });
+    });
+
+    it('should write the event into the outbox in the same transaction, keyed by the dish', async () => {
+      const { id, ...request } = Arrange.createDish();
+      const spies = Arrange.createSpies();
+      spies.prismaMock.dish.create.mockResolvedValue({ id, ...request });
+      const service = await Arrange.setup(spies);
+
+      await service.create(request);
+
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: {
+          topic: KafkaTopic.MenuEvents,
+          key: id,
+          type: MenuEventType.DishUpserted,
+          payload: {
+            type: MenuEventType.DishUpserted,
+            dish: { id, ...request },
+          },
+        },
       });
     });
   });
@@ -96,6 +117,7 @@ describe(DishesService.name, () => {
       await expect(
         service.update(Arrange.createDish().id, { available: false }),
       ).rejects.toBeInstanceOf(NotFoundException);
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
       expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
 
@@ -150,6 +172,23 @@ describe(DishesService.name, () => {
       });
     });
 
+    it('should write the event into the outbox in the same transaction', async () => {
+      const { id } = Arrange.createDish();
+      const spies = Arrange.createSpies();
+      const service = await Arrange.setup(spies);
+
+      await service.delete(id);
+
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: {
+          topic: KafkaTopic.MenuEvents,
+          key: id,
+          type: MenuEventType.DishDeleted,
+          payload: { type: MenuEventType.DishDeleted, dishId: id },
+        },
+      });
+    });
+
     it('should answer 404 for an unknown dish and publish nothing', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.dish.delete.mockRejectedValue(
@@ -176,8 +215,10 @@ describe(DishesService.name, () => {
 
 interface Spies {
   prismaMock: {
+    $transaction: Mock;
     dish: { create: Mock; findUnique: Mock; update: Mock; delete: Mock };
   };
+  outboxEventMock: { create: Mock };
   eventPublisherMock: { publish: Mock };
 }
 
@@ -197,15 +238,26 @@ const Arrange = {
   createSpies(): Spies {
     const { price, isOpenPrice } = Arrange.createDish();
 
-    return {
-      prismaMock: {
-        dish: {
-          create: vi.fn(),
-          findUnique: vi.fn().mockResolvedValue({ price, isOpenPrice }),
-          update: vi.fn(),
-          delete: vi.fn().mockResolvedValue({}),
-        },
+    const prismaMock: Spies['prismaMock'] = {
+      $transaction: vi.fn(),
+      dish: {
+        create: vi.fn(),
+        findUnique: vi.fn().mockResolvedValue({ price, isOpenPrice }),
+        update: vi.fn(),
+        delete: vi.fn().mockResolvedValue({}),
       },
+    };
+    // Interactive transaction: the callback gets a client with the same dish mock. The outbox
+    // model exists only there, so a write outside the transaction would fail.
+    const outboxEventMock = { create: vi.fn().mockResolvedValue({}) };
+    const txMock = { dish: prismaMock.dish, menuOutboxEvent: outboxEventMock };
+    prismaMock.$transaction.mockImplementation(
+      (callback: (tx: unknown) => unknown) => callback(txMock),
+    );
+
+    return {
+      prismaMock,
+      outboxEventMock,
       eventPublisherMock: { publish: vi.fn().mockResolvedValue(undefined) },
     };
   },

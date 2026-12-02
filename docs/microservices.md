@@ -1,6 +1,6 @@
 # Microservices
 
-A plan in progress: stage A has split the monolith into `auth-service`, `menu-service`, `realtime-gateway` and `orders-service`, each owning a Postgres schema and connecting as its own database role; stage B is not built yet. The goal is practice with a service split and with Kafka, not a need of the app: one NestJS backend is the right size for it. The split follows the **strangler fig** pattern: services are cut out of the monolith one at a time, and the app keeps working after every PR.
+A plan in progress: stage A has split the monolith into `auth-service`, `menu-service`, `realtime-gateway` and `orders-service`, each owning a Postgres schema and connecting as its own database role. Stage B has started: menu-service writes its events into an outbox that a relay sends to Kafka (locally; nothing consumes them yet). The goal is practice with a service split and with Kafka, not a need of the app: one NestJS backend is the right size for it. The split follows the **strangler fig** pattern: services are cut out of the monolith one at a time, and the app keeps working after every PR.
 
 Two stages, in this order on purpose:
 
@@ -74,12 +74,12 @@ The shared instance is a conscious compromise: shared resources and one point of
 
 ## Stage B: Kafka
 
-- **Where Kafka runs.** Locally in Docker Compose (`apache/kafka`, KRaft) next to Postgres. In prod either **Strimzi** in OKE (one KRaft broker, about 1–1.5 GB of memory, and the last 50 GB of the Always Free block volume limit) or the **Aiven** free tier (5 topics × 2 partitions, 250 KiB/s, powers off when idle). The service code is the same; only `KAFKA_BROKERS` and TLS/SASL settings differ.
-- **Transactional outbox.** A service writes the event into an `outbox` table in the same transaction as the data change; a relay moves it to Kafka. Without it, a crash between "commit" and "publish" loses or invents an event.
+- **Where Kafka runs.** Locally in Docker Compose (`apache/kafka`, KRaft) next to Postgres (**done**, with kafka-ui). In prod either **Strimzi** in OKE (one KRaft broker, about 1–1.5 GB of memory, and the last 50 GB of the Always Free block volume limit) or the **Aiven** free tier (5 topics × 2 partitions, 250 KiB/s, powers off when idle). The service code is the same; only `KAFKA_BROKERS` and TLS/SASL settings differ.
+- **Transactional outbox.** A service writes the event into an `outbox` table in the same transaction as the data change; a relay moves it to Kafka. Without it, a crash between "commit" and "publish" loses or invents an event. **Chosen:** `libs/backend/outbox`, a polling relay inside each service (every 5 s, an advisory lock so one replica sends, in id order); see [architecture.md](architecture.md#kafka-and-the-transactional-outbox). `LISTEN/NOTIFY` to wake the relay instead of polling is possible later; Debezium (reading the WAL) is too heavy for the cluster.
 - **Gateway fan-out.** Each gateway replica reads every event, so each uses its own consumer group; then `orders-service` and the gateway can run several replicas ([deployment.md, step 8](deployment.md#8-several-backend-replicas)).
 - **`kitchen-service`.** The order-status timer becomes a consumer of `order.created` that emits status changes; `orders-service` stays the only writer of `orders`. Topics keyed by `orderId` keep one order's events in order; consumers are idempotent; failures go to a dead-letter topic.
 - **Menu projection (optional).** `orders-service` keeps its own copy of prices and availability from `menu.*` events and stops calling `menu-service` synchronously: eventual consistency instead of a runtime dependency.
-- **Node client.** NestJS's Kafka transport uses `kafkajs`, which is barely maintained; `@confluentinc/kafka-javascript` has a compatible API but is native (librdkafka), which conflicts with the image's `--no-optional` install (see [CLAUDE.md](../CLAUDE.md)). Decide in the first stage B PR.
+- **Node client.** **Chosen:** `@platformatic/kafka` (pure JavaScript, maintained). Before: NestJS's Kafka transport uses `kafkajs`, which is barely maintained; `@confluentinc/kafka-javascript` has a compatible API but is native (librdkafka), which conflicts with the image's `--no-optional` install (see [CLAUDE.md](../CLAUDE.md)). Decide in the first stage B PR.
 
 ## PR order
 
@@ -93,7 +93,7 @@ Stage A:
 
 Stage B:
 
-6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`.
+6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**this one**); 6b outbox in `orders-service`; 6c Kafka in prod.
 7. Gateway reads Kafka instead of HTTP; two replicas of `orders-service`.
 8. `kitchen-service` takes over the status timer.
 9. Optional: menu projection in `orders-service`.

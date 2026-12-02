@@ -13,7 +13,7 @@ Requirements: Node.js 24+, pnpm 11, Docker (running).
 ```bash
 pnpm install    # dependencies + Prisma Client
 pnpm env:init   # .env from .env.example (keeps an existing .env)
-pnpm start      # PostgreSQL → migrations → seed → orders-service + auth-service + menu-service + realtime-gateway + frontend
+pnpm start      # PostgreSQL + Kafka → migrations → seed → orders-service + auth-service + menu-service + realtime-gateway + frontend
 ```
 
 Open http://localhost:4200 (the services: orders on http://localhost:3000/api, auth on :3001, menu on :3002, events on :3003). Seeded users for local development:

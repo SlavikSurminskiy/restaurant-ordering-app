@@ -6,6 +6,15 @@ import { Money } from './money';
 /** `POST` on the realtime gateway: body is a `ServerEvent` for SSE clients. */
 export const INTERNAL_EVENTS_PATH = 'internal/events';
 
+/**
+ * Kafka topics (created by kafka-init in docker-compose.yml). The value of a message is a
+ * `ServerEvent` as JSON, the key the id of the changed entity, and the headers `eventId`, `type`
+ * and `occurredAt`.
+ */
+export const KafkaTopic = {
+  MenuEvents: 'menu.events',
+} as const;
+
 /** `POST` on menu-service: prices, availability and the discount for an order being placed. */
 export const INTERNAL_ORDER_PRICING_PATH = 'internal/order-pricing';
 
