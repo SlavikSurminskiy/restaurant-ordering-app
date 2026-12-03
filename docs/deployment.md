@@ -54,7 +54,8 @@ Steps 1–6 are in place: the app is deployed to OKE (Oracle Kubernetes Engine) 
 | `oke.tf`     | `BASIC_CLUSTER` (the enhanced type is paid) with a public API endpoint, Flannel overlay; node pool of two `VM.Standard.A1.Flex` nodes, 1 OCPU / 6 GB  |
 | `outputs.tf` | availability domains and `kubeconfig_command`, which writes the cluster into `~/.kube/config`                                                         |
 
-- Always Free limits that the values are sized to: 4 OCPU / 24 GB of A1 in total (two nodes use 2 / 12), 200 GB of block volumes (two 50 GB boot volumes + the 50 GB Postgres volume), one 10 Mbps flexible load balancer.
+- Always Free limits that the values are sized to: 2 OCPU / 12 GB of A1 in total (Oracle halved it from 4 / 24 in mid-2026; the two nodes use all of it), 200 GB of block volumes (two 50 GB boot volumes + the 50 GB Postgres volume), one 10 Mbps flexible load balancer.
+- The node pool can no longer change. The tenancy's Container Engine limits are now `cluster-count` 0 (with 1 cluster in use) and `node-count` 0, and OKE checks the pool after an operation against them: deleting one node with `oci ce node-pool delete-node --is-decrement-size true` fails with `LimitExceeded: nodes-per-node-pool` (tried on 2026-12-04), and so would a resize, a replaced node or a new cluster. The existing cluster keeps running, but if OCI loses a node, OKE probably cannot create another; keep backups of the database: `kubectl exec -n restaurant pg-server-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > restaurant.dump` (plus `pg_dumpall --globals-only --no-role-passwords` for the roles, which a restore needs first), or a block volume backup of the Postgres volume in the OCI console, which restores into any availability domain.
 - `terraform.tfvars` (from `terraform.tfvars.example`), `*.tfstate` and `.terraform/` are git-ignored; the state is local, so it lives only on the machine that ran `terraform apply`. `.terraform.lock.hcl` is committed and pins the provider.
 - The node image OCID in `oke.tf` is per region and per Kubernetes version, and Oracle removes old images after a few months; the comment there shows how to find a newer one.
 
@@ -131,7 +132,8 @@ Check: `kubectl -n restaurant get certificate` shows `READY True`; `curl -I http
 - Secrets created by hand and `restaurant-tls` are not in git; Argo CD did not create them, so `prune` leaves them alone.
 - `selfHeal` reverts manual `kubectl` changes to resources from `deploy/k8s`; change the files instead. To pause it, turn off auto-sync in the UI.
 - No Ingress for Argo CD: `kubectl -n argocd port-forward svc/argocd-server 8443:443` → https://localhost:8443, user `admin`, password from `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}"` (base64).
-- Traefik and cert-manager stay Helm releases installed by hand; they could become Argo CD applications or Terraform `helm_release` later.
+- Traefik, cert-manager and metrics-server stay Helm releases installed by hand; they could become Argo CD applications or Terraform `helm_release` later.
+- **metrics-server** (`deploy/helm/metrics-server-values.yaml`, in `kube-system`) makes `kubectl top nodes` and `kubectl top pods -A` work. The requests in `deploy/k8s` come from its numbers: the scheduler places pods by requests, so a request far above real use wastes a node's capacity.
 
 Order: the Argo CD chart → `kubectl apply -f deploy/argocd/restaurant.yaml` (after `deploy/` is on `main`).
 
