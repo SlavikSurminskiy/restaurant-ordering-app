@@ -77,7 +77,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod down    # add -v 
     --topic menu.events --from-beginning --property print.key=true --property print.headers=true
   ```
 
-- Without `KAFKA_BROKERS` menu-service still works; its events wait in `menu.outbox`. `docker-compose.prod.yml` has no Kafka yet.
+- Without `KAFKA_BROKERS` menu-service and orders-service still work; their events wait in `menu.outbox` and `orders.outbox`. `docker-compose.prod.yml` has no Kafka yet.
 
 ## Configuration
 
@@ -103,5 +103,5 @@ If `pnpm env:init` doesn't work, copy `.env.example` to `.env` in the project ro
 Other common issues:
 
 - `pnpm start` fails at `database:postgres-up`: Docker is not running.
-- `Could not relay menu.outbox` in the menu-service log: Kafka is down or still starting; the events are sent when it is up.
+- `Could not relay menu.outbox` (or `orders.outbox`) in a service log: Kafka is down or still starting; the events are sent when it is up.
 - `Port 4200 is already in use` (or 3000, 3001, 9229, 9230): a dev server from an earlier run is still alive; stop it first.
