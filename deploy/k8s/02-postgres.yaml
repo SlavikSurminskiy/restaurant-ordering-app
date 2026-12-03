@@ -77,11 +77,13 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 10
             failureThreshold: 6
-          # The scheduler places the pod by these requests; each 1-OCPU node has about 0.9 CPU for pods.
+          # The scheduler places the pod by these requests; each 1-OCPU node has about 0.8 CPU for pods.
+          # Measured with `kubectl top` (2026-12-04): about 6m CPU and 45Mi when idle. The limit
+          # leaves room for load.
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 50m
+              memory: 256Mi
             limits:
               memory: 512Mi
   # One PVC per pod, named <template name>-<pod name> = pgdata-pg-server-0. It outlives the pod
