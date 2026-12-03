@@ -88,6 +88,21 @@ model MenuOutboxEvent {
   @@schema("menu")
 }
 
+model OrderOutboxEvent {
+  id        BigInt    @id @default(autoincrement())
+  topic     String
+  /// Kafka message key: the order id, so the events of one order stay in order.
+  key       String
+  type      String
+  payload   Json
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+
+  @@index([id], where: { sentAt: null })
+  @@map("outbox")
+  @@schema("orders")
+}
+
 model Order {
   id        String      @id @default(uuid()) @db.Uuid
   status    OrderStatus @default(NEW)

@@ -26,6 +26,7 @@ import {
   OrderStatusService,
   StatusChange,
 } from './order-status/order-status.service';
+import { orderOutboxEvent } from './orders-events';
 import { ORDER_INCLUDE } from './orders.constants';
 import { toOrder } from './orders.mapper';
 
@@ -83,19 +84,26 @@ export class OrdersService {
     let order: Order;
 
     try {
-      // One insert with nested items is atomic on its own.
-      const created = await this.prisma.order.create({
-        data: {
-          userId: user.id,
-          userName: user.name,
-          idempotencyKey,
-          ...calculateTotals(items, discount),
-          items: { create: items },
-        },
-        include: ORDER_INCLUDE,
-      });
+      // The order with its items and the outbox row are committed together or not at all.
+      order = await this.prisma.$transaction(async (tx) => {
+        const order = toOrder(
+          await tx.order.create({
+            data: {
+              userId: user.id,
+              userName: user.name,
+              idempotencyKey,
+              ...calculateTotals(items, discount),
+              items: { create: items },
+            },
+            include: ORDER_INCLUDE,
+          }),
+        );
+        await tx.orderOutboxEvent.create({
+          data: orderOutboxEvent({ type: OrderEventType.Created, order }),
+        });
 
-      order = toOrder(created);
+        return order;
+      });
     } catch (error) {
       // Two requests with the same key raced; the first one created the order.
       if (isPrismaError(error, PrismaErrorCode.UniqueConstraintViolation)) {
@@ -188,13 +196,20 @@ export class OrdersService {
     let order: Order;
 
     try {
-      order = toOrder(
-        await this.prisma.order.update({
-          where: { id, status: from },
-          data: { status: to },
-          include: ORDER_INCLUDE,
-        }),
-      );
+      order = await this.prisma.$transaction(async (tx) => {
+        const order = toOrder(
+          await tx.order.update({
+            where: { id, status: from },
+            data: { status: to },
+            include: ORDER_INCLUDE,
+          }),
+        );
+        await tx.orderOutboxEvent.create({
+          data: orderOutboxEvent({ type: OrderEventType.Updated, order }),
+        });
+
+        return order;
+      });
     } catch (error) {
       if (isPrismaError(error, PrismaErrorCode.RecordNotFound)) {
         return null;

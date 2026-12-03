@@ -13,6 +13,7 @@ export const INTERNAL_EVENTS_PATH = 'internal/events';
  */
 export const KafkaTopic = {
   MenuEvents: 'menu.events',
+  OrderEvents: 'orders.events',
 } as const;
 
 /** `POST` on menu-service: prices, availability and the discount for an order being placed. */

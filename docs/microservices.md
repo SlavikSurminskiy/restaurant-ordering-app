@@ -1,6 +1,6 @@
 # Microservices
 
-A plan in progress: stage A has split the monolith into `auth-service`, `menu-service`, `realtime-gateway` and `orders-service`, each owning a Postgres schema and connecting as its own database role. Stage B has started: menu-service writes its events into an outbox that a relay sends to Kafka (locally; nothing consumes them yet). The goal is practice with a service split and with Kafka, not a need of the app: one NestJS backend is the right size for it. The split follows the **strangler fig** pattern: services are cut out of the monolith one at a time, and the app keeps working after every PR.
+A plan in progress: stage A has split the monolith into `auth-service`, `menu-service`, `realtime-gateway` and `orders-service`, each owning a Postgres schema and connecting as its own database role. Stage B has started: menu-service and orders-service write their events into outboxes that a relay sends to Kafka (locally; nothing consumes them yet). The goal is practice with a service split and with Kafka, not a need of the app: one NestJS backend is the right size for it. The split follows the **strangler fig** pattern: services are cut out of the monolith one at a time, and the app keeps working after every PR.
 
 Two stages, in this order on purpose:
 
@@ -93,7 +93,7 @@ Stage A:
 
 Stage B:
 
-6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**this one**); 6b outbox in `orders-service`; 6c Kafka in prod.
+6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**done**, #33); 6b outbox in `orders-service` (**this one**); 6c Kafka in prod.
 7. Gateway reads Kafka instead of HTTP; two replicas of `orders-service`.
 8. `kitchen-service` takes over the status timer.
 9. Optional: menu projection in `orders-service`.

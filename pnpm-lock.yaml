@@ -267,6 +267,9 @@ importers:
       '@restaurant/backend-events':
         specifier: workspace:*
         version: link:../../../libs/backend/events
+      '@restaurant/backend-outbox':
+        specifier: workspace:*
+        version: link:../../../libs/backend/outbox
       '@restaurant/database':
         specifier: workspace:*
         version: link:../../../libs/database
