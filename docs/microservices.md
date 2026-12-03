@@ -116,8 +116,9 @@ Postponed until every service in this plan is cut out; then the set of images is
 
 ## Resources
 
-The scheduler places pods by their **requests**, not by real use. Each node (1 OCPU, 6 GB) offers 840m CPU and about 4.3 GiB to pods; on 2026-11-21 the pods requested 740m + 580m CPU and 1.4 + 1.0 GiB memory. **CPU requests are the limit, not memory**: OKE's own pods (flannel, CoreDNS, CSI, agents) take about 300m per node.
+The scheduler places pods by their **requests**, not by real use. Each node (1 OCPU, 6 GB) offers 840m CPU and about 4.3 GiB to pods. OKE's own pods (flannel, CoreDNS, CSI, agents) request about 300m per node. On 2026-12-04 the pods requested 830m + 640m CPU, while `kubectl top` (metrics-server) showed 51m + 145m CPU in use and 2.4 + 2.7 GiB memory. So **CPU requests** blocked new pods, and **real memory** is the actual limit.
 
-- **Stage A fits.** `auth-service`, `menu-service` and `realtime-gateway` at about 50m CPU and 192 MiB each, one replica each; the old backend's 250m stays with `orders-service`. The real use of the backend is about 180 MiB and almost no CPU, so its request can go down too.
-- **Stage B does not fit as is.** Strimzi with one KRaft broker needs about 1–1.5 GB and a few hundred millicores. Options: lower the requests to real use, or grow the node pool to 2 OCPU and 12 GB per node in `deploy/terraform/oke.tf` (still within Always Free: 4 OCPU and 24 GB in total; new shapes apply to new nodes, so the nodes are replaced), or Aiven instead of an in-cluster broker.
-- Several replicas of a stateless service (for a node failure) cost one more request each; add them after the node pool grows.
+- **Requests follow measured use** (2026-12-04): the services and Postgres request 50m CPU, `frontend` 20m; memory requests sit above the idle use, and the limits leave room for load. This frees about 480m CPU for stage B.
+- **The nodes cannot grow.** Always Free A1 is now 2 OCPU / 12 GB in total, which the two nodes already use, and the tenancy's OKE limits block any change of the node pool ([deployment.md](deployment.md#3-oke-cluster-with-terraform)). A single 2-OCPU node would save the per-node system pods but cannot be reached: deleting a node is refused, and a new cluster would be too.
+- **Stage B fits only with small requests.** Strimzi (operator, one KRaft broker with a 512 MB heap, topic operator) needs about 200m CPU and 1.5 GiB of real memory; memory is the tight part. Aiven instead of an in-cluster broker stays the fallback.
+- Several replicas of a stateless service (for a node failure) cost one more request each.

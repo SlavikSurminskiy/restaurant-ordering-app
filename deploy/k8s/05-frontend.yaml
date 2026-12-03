@@ -44,10 +44,11 @@ spec:
               port: http
             periodSeconds: 20
             failureThreshold: 3
+          # nginx serving static files: about 1m CPU and 2Mi when idle (`kubectl top`, 2026-12-04).
           resources:
             requests:
-              cpu: 100m
-              memory: 128Mi
+              cpu: 20m
+              memory: 32Mi
             limits:
               memory: 128Mi
 ---

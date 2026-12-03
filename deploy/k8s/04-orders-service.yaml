@@ -101,10 +101,12 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 20
             failureThreshold: 3
+          # Measured with `kubectl top` (2026-12-04): about 1m CPU and 85Mi when idle; the same
+          # requests as the other services, the limit leaves room for load.
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 50m
+              memory: 192Mi
             limits:
               memory: 512Mi
 ---

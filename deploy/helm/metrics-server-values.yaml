@@ -1,0 +1,11 @@
+# metrics-server: collects CPU and memory use of nodes and pods from the kubelets, for
+# `kubectl top` (and later a HorizontalPodAutoscaler). Installed with Helm from the project's
+# chart repository (`--repo`, no `helm repo add` needed):
+#   helm install metrics-server metrics-server --repo https://kubernetes-sigs.github.io/metrics-server/ --version 3.14.0 -n kube-system -f deploy/helm/metrics-server-values.yaml
+
+# The chart asks for 100m CPU; the project documents about 1m CPU and 2 MB per node, and each
+# node has about 0.8 CPU for pods.
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
