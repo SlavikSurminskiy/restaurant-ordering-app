@@ -29,7 +29,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: nginx
-          image: ghcr.io/slaviksurminskiy/restaurant-frontend:bad1471
+          image: ghcr.io/slaviksurminskiy/restaurant-frontend:157d0fd
           ports:
             - name: http
               containerPort: 8080 # nginx-unprivileged listens on 8080, not 80
