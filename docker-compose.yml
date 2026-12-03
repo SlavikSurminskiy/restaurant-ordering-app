@@ -64,27 +64,22 @@ services:
       retries: 20
       start_period: 10s
 
-  # Creates the topics and exits. Partitions: the events of one key (a dish, a category) stay in
-  # order within one partition; three let up to three consumers of a group read in parallel.
+  # Creates the topics and exits. Partitions: the events of one key (a dish, a category, an order)
+  # stay in order within one partition; three let up to three consumers of a group read in
+  # parallel. `$$` keeps the shell variable from compose's own interpolation.
   kafka-init:
     image: apache/kafka:4.0.1
     depends_on:
       kafka:
         condition: service_healthy
-    entrypoint:
-      [
-        '/opt/kafka/bin/kafka-topics.sh',
-        '--bootstrap-server',
-        'kafka:29092',
-        '--create',
-        '--if-not-exists',
-        '--topic',
-        'menu.events',
-        '--partitions',
-        '3',
-        '--replication-factor',
-        '1',
-      ]
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        set -e
+        for topic in menu.events orders.events; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
+            --topic "$$topic" --partitions 3 --replication-factor 1
+        done
 
   # Web UI for topics, partitions, messages and consumer groups: http://localhost:8090
   kafka-ui:

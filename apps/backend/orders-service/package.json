@@ -5,6 +5,7 @@
   "dependencies": {
     "@restaurant/backend-auth": "workspace:*",
     "@restaurant/backend-events": "workspace:*",
+    "@restaurant/backend-outbox": "workspace:*",
     "@restaurant/database": "workspace:*",
     "@restaurant/shared-api-types": "workspace:*",
     "@restaurant/shared-utils": "workspace:*",

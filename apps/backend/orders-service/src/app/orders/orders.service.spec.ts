@@ -81,7 +81,7 @@ describe(OrdersService.name, () => {
       });
     });
 
-    it('should return the created order and publish it', async () => {
+    it('should return the created order, write it to the outbox and publish it', async () => {
       const spies = Arrange.createSpies();
       const service = await Arrange.setup(spies);
 
@@ -90,6 +90,14 @@ describe(OrdersService.name, () => {
       });
 
       expect(order).toEqual(toOrder(Arrange.createRecord()));
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: {
+          topic: 'orders.events',
+          key: 'o-1',
+          type: OrderEventType.Created,
+          payload: { type: OrderEventType.Created, order },
+        },
+      });
       expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
         type: OrderEventType.Created,
         order,
@@ -136,6 +144,7 @@ describe(OrdersService.name, () => {
         ],
       });
       expect(spies.prismaMock.order.create).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
       expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
 
@@ -170,6 +179,7 @@ describe(OrdersService.name, () => {
       });
 
       expect(order).toEqual(toOrder(Arrange.createRecord()));
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
       expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
   });
@@ -205,7 +215,7 @@ describe(OrdersService.name, () => {
   });
 
   describe('updateStatus', () => {
-    it('should change the status and publish the order', async () => {
+    it('should change the status, write the order to the outbox and publish it', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.order.findUnique.mockResolvedValue({
         status: OrderStatus.New,
@@ -218,6 +228,14 @@ describe(OrdersService.name, () => {
         where: { id: 'o-1', status: OrderStatus.New },
         data: { status: OrderStatus.Ready },
         include: ORDER_INCLUDE,
+      });
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: {
+          topic: 'orders.events',
+          key: 'o-1',
+          type: OrderEventType.Updated,
+          payload: { type: OrderEventType.Updated, order },
+        },
       });
       expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
         type: OrderEventType.Updated,
@@ -261,6 +279,7 @@ describe(OrdersService.name, () => {
       await expect(
         service.updateStatus('o-1', OrderStatus.Ready),
       ).rejects.toBeInstanceOf(ConflictException);
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
       expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
   });
@@ -299,6 +318,7 @@ describe(OrdersService.name, () => {
           data: { status: OrderStatus.Completed },
         }),
       );
+      expect(spies.outboxEventMock.create).toHaveBeenCalledTimes(2);
       expect(spies.eventPublisherMock.publish).toHaveBeenCalledTimes(2);
     });
 
@@ -322,8 +342,10 @@ describe(OrdersService.name, () => {
 
 interface Spies {
   prismaMock: {
+    $transaction: Mock;
     order: { create: Mock; findUnique: Mock; findMany: Mock; update: Mock };
   };
+  outboxEventMock: { create: Mock };
   eventPublisherMock: { publish: Mock };
   menuClientMock: { getPricing: Mock };
 }
@@ -345,15 +367,28 @@ const Arrange = {
   },
 
   createSpies(): Spies {
-    return {
-      prismaMock: {
-        order: {
-          create: vi.fn().mockResolvedValue(Arrange.createRecord()),
-          findUnique: vi.fn().mockResolvedValue(null),
-          findMany: vi.fn().mockResolvedValue([]),
-          update: vi.fn().mockResolvedValue(Arrange.createRecord()),
-        },
+    const prismaMock = {
+      $transaction: vi.fn(),
+      order: {
+        create: vi.fn().mockResolvedValue(Arrange.createRecord()),
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
+        update: vi.fn().mockResolvedValue(Arrange.createRecord()),
       },
+    };
+    const outboxEventMock = { create: vi.fn().mockResolvedValue({}) };
+    // The transaction client shares the order mock, so the expectations on it stay the same.
+    const txMock = {
+      order: prismaMock.order,
+      orderOutboxEvent: outboxEventMock,
+    };
+    prismaMock.$transaction.mockImplementation(
+      (callback: (tx: unknown) => unknown) => callback(txMock),
+    );
+
+    return {
+      prismaMock,
+      outboxEventMock,
       eventPublisherMock: { publish: vi.fn().mockResolvedValue(undefined) },
       menuClientMock: {
         getPricing: vi
