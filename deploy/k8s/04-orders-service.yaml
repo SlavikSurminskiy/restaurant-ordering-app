@@ -1,5 +1,5 @@
-# Orders service (orders, 409 conflicts, the order-status timer): settings, one pod and an
-# in-cluster address for it.
+# Orders service (orders, 409 conflicts, the order-status timer): settings, two pods and an
+# in-cluster address for them.
 #   kubectl apply -f deploy/k8s/04-orders-service.yaml
 #
 # Names in this file and how they are linked:
@@ -14,7 +14,6 @@
 #                     JWT_SECRET every service shares (its name is older than the split)
 #   db                host name = the Service from 02-postgres.yaml
 #   menu-service      host name = the Service from 09-menu-service.yaml (prices for new orders)
-#   realtime-gateway  host name = the Service from 10-realtime-gateway.yaml (order events)
 #   restaurant-kafka-bootstrap
 #                     host name = the Service Strimzi creates for 11-kafka.yaml (KAFKA_BROKERS)
 
@@ -29,9 +28,8 @@ data:
   ORDER_STATUS_STEP_SECONDS: '20'
   # Where orders asks for prices, availability and the discount while placing an order.
   MENU_SERVICE_URL: http://menu-service:3002
-  # Where order events go; the gateway streams them to browsers over SSE.
-  EVENTS_URL: http://realtime-gateway:3003
-  # Where the outbox relay sends orders.outbox: the bootstrap Service of 11-kafka.yaml.
+  # Where the outbox relay sends orders.outbox (the gateway reads it from there): the bootstrap
+  # Service of 11-kafka.yaml.
   KAFKA_BROKERS: restaurant-kafka-bootstrap:9092
 ---
 apiVersion: apps/v1
@@ -43,12 +41,13 @@ metadata:
     # After the migrate Job (wave 1), with the other services; before the Ingress (wave 3).
     argocd.argoproj.io/sync-wave: '2'
 spec:
-  # Exactly one: the order-status timer runs in the process; two would race for the same orders.
-  replicas: 1
-  # Stop the old pod before starting the new one, so two timers never run at the same time
-  # (the default RollingUpdate starts the new one first).
-  strategy:
-    type: Recreate
+  # Two, so a restarted or rescheduled pod does not take the orders API down. Both run the
+  # order-status timer, which is safe: a status changes only `where status = <the old one>`, so
+  # when both pick the same order one update wins and the other finds nothing and skips it. Both
+  # run the outbox relay too; its advisory lock lets one send at a time.
+  replicas: 2
+  # The default RollingUpdate: a new pod starts and gets ready before an old one stops, so a
+  # release has no gap.
   selector:
     matchLabels:
       role: orders # [L] which pods this Deployment owns
@@ -57,6 +56,15 @@ spec:
       labels:
         role: orders # [L] the label every created pod gets
     spec:
+      # Prefer one pod per node, so a node going down leaves one running. ScheduleAnyway: when
+      # the other node has no room, both still start on one.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              role: orders # [L]
       # By default Kubernetes adds env variables for every Service in the namespace, including
       # ORDERS_SERVICE_PORT=tcp://<ip>:3000 for the Service `orders-service`. The app reads
       # ORDERS_SERVICE_PORT as the port to listen on and would crash with `listen EACCES ... tcp://...`.

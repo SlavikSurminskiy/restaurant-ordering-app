@@ -12,7 +12,6 @@
 #                        password of this service's database role. JWT_SECRET verifies
 #                        the admin's cookie on menu changes
 #   db                   host name = the Service from 02-postgres.yaml
-#   realtime-gateway     host name = the Service from 10-realtime-gateway.yaml (EVENTS_URL)
 #   restaurant-kafka-bootstrap
 #                        host name = the Service Strimzi creates for 11-kafka.yaml (KAFKA_BROKERS)
 
@@ -25,9 +24,8 @@ metadata:
   namespace: restaurant
 data:
   ORDER_DISCOUNT: '500'
-  # Where menu changes go as events; the gateway streams them to browsers over SSE.
-  EVENTS_URL: http://realtime-gateway:3003
-  # Where the outbox relay sends menu.outbox: the bootstrap Service of 11-kafka.yaml.
+  # Where the outbox relay sends menu.outbox (the gateway reads it from there): the bootstrap
+  # Service of 11-kafka.yaml.
   KAFKA_BROKERS: restaurant-kafka-bootstrap:9092
 ---
 apiVersion: apps/v1
