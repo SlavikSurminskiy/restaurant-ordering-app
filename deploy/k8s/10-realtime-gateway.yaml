@@ -49,6 +49,10 @@ spec:
                 secretKeyRef:
                   name: backend
                   key: JWT_SECRET
+            # Where the gateway reads menu.events and orders.events: the bootstrap Service of
+            # 11-kafka.yaml. An image older than the Kafka consumer ignores it.
+            - name: KAFKA_BROKERS
+              value: restaurant-kafka-bootstrap:9092
           readinessProbe:
             httpGet:
               path: /api/health
