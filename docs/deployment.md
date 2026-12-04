@@ -1,6 +1,6 @@
 # Deployment
 
-Steps 1–6 are in place: the app is deployed to OKE (Oracle Kubernetes Engine) in Oracle Cloud Always Free, created with Terraform, at https://92-5-5-205.sslip.io, and Argo CD rolls out every merge to `main`. Steps 7–8 are still a plan. The goal is a free public deployment that doubles as Kubernetes practice. Free-tier terms change often; check them before changing sizes or shapes.
+Steps 1–6 and 8 are in place: the app is deployed to OKE (Oracle Kubernetes Engine) in Oracle Cloud Always Free, created with Terraform, at https://92-5-5-205.sslip.io, and Argo CD rolls out every merge to `main`. Step 7 is still a plan. The goal is a free public deployment that doubles as Kubernetes practice. Free-tier terms change often; check them before changing sizes or shapes.
 
 ## Constraints from the current code
 
@@ -75,11 +75,11 @@ terraform apply
 | `01-namespace.yaml`        | `Namespace` `restaurant`                                                                                                                                                                                                                 |
 | `02-postgres.yaml`         | headless `Service` `db` + `StatefulSet` `pg-server` (Postgres 18) with a 50 GB PVC on the default `oci-bv` storage class                                                                                                                 |
 | `03-migrate-job.yaml`      | `Job` with the migrate image (`prisma migrate deploy`, then the passwords of the services' database roles from `db-roles`); no seed                                                                                                      |
-| `04-orders-service.yaml`   | `ConfigMap` `orders-service-config`, `Deployment` `orders-service` (`replicas: 1`, `strategy: Recreate`: the status timer), `Service`                                                                                                    |
+| `04-orders-service.yaml`   | `ConfigMap` `orders-service-config`, `Deployment` `orders-service` (`replicas: 2`, `RollingUpdate`, spread over the nodes; the status timer in both is safe), `Service`                                                                  |
 | `05-frontend.yaml`         | `Deployment` + `Service` `frontend` (nginx; static files only)                                                                                                                                                                           |
 | `08-auth-service.yaml`     | `ConfigMap` `auth-service-config`, `Deployment` `auth-service` (`replicas: 1`, `RollingUpdate`, probes on `/api/health`), `Service`; `JWT_SECRET` from the Secret `backend`                                                              |
-| `09-menu-service.yaml`     | `ConfigMap` `menu-service-config` (`ORDER_DISCOUNT`, `EVENTS_URL` until 7b, `KAFKA_BROKERS`), `Deployment` `menu-service` (`replicas: 1`), `Service`; orders-service reaches it through `MENU_SERVICE_URL`                               |
-| `10-realtime-gateway.yaml` | `Deployment` `realtime-gateway` (`replicas: 1`, `strategy: Recreate`: the bus is in memory), `Service`; reads Kafka (`KAFKA_BROKERS`), no longer called by the services                                                                  |
+| `09-menu-service.yaml`     | `ConfigMap` `menu-service-config` (`ORDER_DISCOUNT`, `KAFKA_BROKERS`), `Deployment` `menu-service` (`replicas: 1`), `Service`; orders-service reaches it through `MENU_SERVICE_URL`                                                      |
+| `10-realtime-gateway.yaml` | `Deployment` `realtime-gateway` (`replicas: 2`, `RollingUpdate`, spread over the nodes; each pod reads every event from Kafka), `Service`                                                                                                |
 | `11-kafka.yaml`            | Strimzi `KafkaNodePool` `node` (one KRaft controller + broker, 512 MB heap, 50 GB PVC), `Kafka` `restaurant` (plain listener 9092, topic operator), `KafkaTopic`s `menu.events` and `orders.events`; needs the Strimzi operator (step 6) |
 
 Secrets are not in the repository. Create them after the namespace and before `02-postgres.yaml`:
@@ -152,7 +152,7 @@ Check: `kubectl -n argocd get applications` shows `restaurant` as `Synced` and `
 
 ### 8. Several backend replicas
 
-Replace the in-memory `EventBus` with PostgreSQL `LISTEN/NOTIFY` (no new infrastructure) or Redis pub/sub, and move the order-status timer to a single worker or a database-driven job. Then: `replicas: 2+`, `RollingUpdate`, a `PodDisruptionBudget`, an HPA. See [production-readiness.md](production-readiness.md#real-time-at-scale). The microservices plan ([microservices.md](microservices.md), stage B) solves this with Kafka instead.
+Done with Kafka (stage B of [microservices.md](microservices.md)): the gateway reads every event from Kafka in each pod, and the order-status timer is safe in two pods (a status changes only from the one it had). `realtime-gateway` and `orders-service` run two pods with `RollingUpdate`, spread over the nodes with `topologySpreadConstraints` (`ScheduleAnyway`, so a full node does not block a pod). Still open: a `PodDisruptionBudget`, an HPA, and more replicas of the other services, which the nodes have no room for.
 
 ## Open questions
 
