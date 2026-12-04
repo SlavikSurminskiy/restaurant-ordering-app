@@ -5,7 +5,6 @@ import {
 } from '@nestjs/common';
 
 import { RequestUser } from '@restaurant/backend-auth';
-import { EventPublisher } from '@restaurant/backend-events';
 import {
   isPrismaError,
   PrismaErrorCode,
@@ -34,7 +33,6 @@ import { toOrder } from './orders.mapper';
 export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly events: EventPublisher,
     private readonly menu: MenuClient,
     private readonly orderStatus: OrderStatusService,
     private readonly orderConflicts: OrderConflictsService,
@@ -116,8 +114,6 @@ export class OrdersService {
 
       throw error;
     }
-
-    await this.events.publish({ type: OrderEventType.Created, order });
 
     return order;
   }
@@ -217,8 +213,6 @@ export class OrdersService {
 
       throw error;
     }
-
-    await this.events.publish({ type: OrderEventType.Updated, order });
 
     return order;
   }

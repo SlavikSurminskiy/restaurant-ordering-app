@@ -17,7 +17,7 @@ COPY apps/frontend/package.json apps/frontend/
 COPY apps/backend/menu-service/package.json apps/backend/menu-service/
 COPY apps/backend/realtime-gateway/package.json apps/backend/realtime-gateway/
 COPY libs/backend/auth/package.json libs/backend/auth/
-COPY libs/backend/events/package.json libs/backend/events/
+COPY libs/backend/outbox/package.json libs/backend/outbox/
 COPY libs/database/package.json libs/database/
 COPY libs/shared/api-types/package.json libs/shared/api-types/
 COPY libs/shared/utils/package.json libs/shared/utils/

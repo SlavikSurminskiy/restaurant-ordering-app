@@ -3,7 +3,6 @@ import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { vi } from 'vitest';
 
-import { EventPublisher } from '@restaurant/backend-events';
 import { Prisma, PrismaErrorCode, PrismaService } from '@restaurant/database';
 import {
   Category,
@@ -29,20 +28,6 @@ describe(CategoriesService.name, () => {
       expect(spies.prismaMock.category.create).toHaveBeenCalledWith({
         data: { name: category.name },
         select: CATEGORY_SELECT,
-      });
-    });
-
-    it('should publish the created category', async () => {
-      const category = Arrange.createCategory();
-      const spies = Arrange.createSpies();
-      spies.prismaMock.category.create.mockResolvedValue(category);
-      const service = await Arrange.setup(spies);
-
-      await service.create({ name: category.name });
-
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: MenuEventType.CategoryUpserted,
-        category,
       });
     });
 
@@ -82,7 +67,7 @@ describe(CategoriesService.name, () => {
       });
     });
 
-    it('should publish the updated category', async () => {
+    it('should write the updated category into the outbox', async () => {
       const category = Arrange.createCategory();
       const spies = Arrange.createSpies();
       spies.prismaMock.category.update.mockResolvedValue(category);
@@ -90,13 +75,15 @@ describe(CategoriesService.name, () => {
 
       await service.update(category.id, { name: category.name });
 
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: MenuEventType.CategoryUpserted,
-        category,
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          key: 'menu',
+          payload: { type: MenuEventType.CategoryUpserted, category },
+        }),
       });
     });
 
-    it('should answer 404 for an unknown category and publish nothing', async () => {
+    it('should answer 404 for an unknown category and write no event', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.category.update.mockRejectedValue(
         Arrange.createPrismaError(PrismaErrorCode.RecordNotFound),
@@ -106,7 +93,7 @@ describe(CategoriesService.name, () => {
       await expect(
         service.update(Arrange.createCategory().id, { name: 'Salads' }),
       ).rejects.toBeInstanceOf(NotFoundException);
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
     });
   });
 
@@ -123,20 +110,24 @@ describe(CategoriesService.name, () => {
       });
     });
 
-    it('should publish the id of the deleted category', async () => {
+    it('should write the id of the deleted category into the outbox', async () => {
       const { id } = Arrange.createCategory();
       const spies = Arrange.createSpies();
       const service = await Arrange.setup(spies);
 
       await service.delete(id);
 
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: MenuEventType.CategoryDeleted,
-        categoryId: id,
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: {
+          topic: KafkaTopic.MenuEvents,
+          key: 'menu',
+          type: MenuEventType.CategoryDeleted,
+          payload: { type: MenuEventType.CategoryDeleted, categoryId: id },
+        },
       });
     });
 
-    it('should answer 404 for an unknown category and publish nothing', async () => {
+    it('should answer 404 for an unknown category and write no event', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.category.delete.mockRejectedValue(
         Arrange.createPrismaError(PrismaErrorCode.RecordNotFound),
@@ -146,10 +137,10 @@ describe(CategoriesService.name, () => {
       await expect(
         service.delete(Arrange.createCategory().id),
       ).rejects.toBeInstanceOf(NotFoundException);
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
     });
 
-    it('should answer 409 while the category has dishes and publish nothing', async () => {
+    it('should answer 409 while the category has dishes and write no event', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.category.delete.mockRejectedValue(
         Arrange.createPrismaError(PrismaErrorCode.ForeignKeyViolation),
@@ -160,7 +151,6 @@ describe(CategoriesService.name, () => {
         service.delete(Arrange.createCategory().id),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
 
     it('should pass other errors through', async () => {
@@ -182,7 +172,6 @@ interface Spies {
     category: { create: Mock; update: Mock; delete: Mock };
   };
   outboxEventMock: { create: Mock };
-  eventPublisherMock: { publish: Mock };
 }
 
 const Arrange = {
@@ -191,7 +180,6 @@ const Arrange = {
       providers: [
         CategoriesService,
         { provide: PrismaService, useValue: spies.prismaMock },
-        { provide: EventPublisher, useValue: spies.eventPublisherMock },
       ],
     }).compile();
 
@@ -222,7 +210,6 @@ const Arrange = {
     return {
       prismaMock,
       outboxEventMock,
-      eventPublisherMock: { publish: vi.fn().mockResolvedValue(undefined) },
     };
   },
 

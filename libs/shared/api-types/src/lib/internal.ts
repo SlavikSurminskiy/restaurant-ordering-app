@@ -3,9 +3,6 @@
 import { Dish } from './menu';
 import { Money } from './money';
 
-/** `POST` on the realtime gateway: body is a `ServerEvent` for SSE clients. */
-export const INTERNAL_EVENTS_PATH = 'internal/events';
-
 /**
  * Kafka topics (created by kafka-init in docker-compose.yml). The value of a message is a
  * `ServerEvent` as JSON, the key `menu` for every menu event (one partition, so they stay in order)

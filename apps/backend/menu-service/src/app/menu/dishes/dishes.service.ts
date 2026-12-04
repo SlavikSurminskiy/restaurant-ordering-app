@@ -4,7 +4,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { EventPublisher } from '@restaurant/backend-events';
 import {
   isPrismaError,
   PrismaErrorCode,
@@ -23,13 +22,10 @@ import { DISH_SELECT } from '../menu.constants';
 
 @Injectable()
 export class DishesService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly events: EventPublisher,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async create(request: CreateDishRequest): Promise<Dish> {
-    const dish = await this.prisma.$transaction(async (tx) => {
+  create(request: CreateDishRequest): Promise<Dish> {
+    return this.prisma.$transaction(async (tx) => {
       const dish = await tx.dish.create({
         data: request,
         select: DISH_SELECT,
@@ -40,10 +36,6 @@ export class DishesService {
 
       return dish;
     });
-
-    await this.events.publish(upserted(dish));
-
-    return dish;
   }
 
   async update(id: string, patch: UpdateDishRequest): Promise<Dish> {
@@ -78,8 +70,6 @@ export class DishesService {
       throw toHttpError(error);
     }
 
-    await this.events.publish(upserted(dish));
-
     return dish;
   }
 
@@ -94,8 +84,6 @@ export class DishesService {
     } catch (error) {
       throw toHttpError(error);
     }
-
-    await this.events.publish(event);
   }
 }
 
