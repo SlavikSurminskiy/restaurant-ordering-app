@@ -3,11 +3,12 @@ import { Global, Module } from '@nestjs/common';
 import { EventBus } from './event-bus/event-bus';
 import { EventsController } from './events.controller';
 import { EventsService } from './events.service';
-import { InternalEventsController } from './internal-events.controller';
+import { KafkaEventsModule } from './kafka-events/kafka-events.module';
 
 @Global()
 @Module({
-  controllers: [EventsController, InternalEventsController],
+  imports: [KafkaEventsModule],
+  controllers: [EventsController],
   providers: [EventBus, EventsService],
   exports: [EventBus],
 })

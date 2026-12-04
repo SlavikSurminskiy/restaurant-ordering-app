@@ -4,7 +4,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { EventPublisher } from '@restaurant/backend-events';
 import {
   isPrismaError,
   PrismaErrorCode,
@@ -23,13 +22,10 @@ import { CATEGORY_SELECT } from '../menu.constants';
 
 @Injectable()
 export class CategoriesService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly events: EventPublisher,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async create(request: CreateCategoryRequest): Promise<Category> {
-    const category = await this.prisma.$transaction(async (tx) => {
+  create(request: CreateCategoryRequest): Promise<Category> {
+    return this.prisma.$transaction(async (tx) => {
       const category = await tx.category.create({
         data: request,
         select: CATEGORY_SELECT,
@@ -40,10 +36,6 @@ export class CategoriesService {
 
       return category;
     });
-
-    await this.events.publish(upserted(category));
-
-    return category;
   }
 
   async update(id: string, patch: UpdateCategoryRequest): Promise<Category> {
@@ -69,8 +61,6 @@ export class CategoriesService {
 
       throw error;
     }
-
-    await this.events.publish(upserted(category));
 
     return category;
   }
@@ -99,8 +89,6 @@ export class CategoriesService {
 
       throw error;
     }
-
-    await this.events.publish(event);
   }
 }
 

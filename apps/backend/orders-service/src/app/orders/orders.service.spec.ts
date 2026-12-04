@@ -8,7 +8,6 @@ import type { Mock } from 'vitest';
 import { vi } from 'vitest';
 
 import { RequestUser } from '@restaurant/backend-auth';
-import { EventPublisher } from '@restaurant/backend-events';
 import { Prisma, PrismaErrorCode, PrismaService } from '@restaurant/database';
 import {
   OrderConflictReason,
@@ -81,7 +80,7 @@ describe(OrdersService.name, () => {
       });
     });
 
-    it('should return the created order, write it to the outbox and publish it', async () => {
+    it('should return the created order and write it to the outbox', async () => {
       const spies = Arrange.createSpies();
       const service = await Arrange.setup(spies);
 
@@ -98,10 +97,6 @@ describe(OrdersService.name, () => {
           payload: { type: OrderEventType.Created, order },
         },
       });
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: OrderEventType.Created,
-        order,
-      });
     });
 
     it('should return the order a repeated key created, without ordering again', async () => {
@@ -117,7 +112,7 @@ describe(OrdersService.name, () => {
 
       expect(order).toEqual(toOrder(Arrange.createRecord()));
       expect(spies.menuClientMock.getPricing).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
     });
 
     it('should answer 409 with the conflicts and order nothing', async () => {
@@ -145,7 +140,6 @@ describe(OrdersService.name, () => {
       });
       expect(spies.prismaMock.order.create).not.toHaveBeenCalled();
       expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
 
     it('should order nothing when the menu is unavailable', async () => {
@@ -161,7 +155,7 @@ describe(OrdersService.name, () => {
         }),
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(spies.prismaMock.order.create).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
     });
 
     it('should return the order of a request that raced with the same key', async () => {
@@ -180,7 +174,6 @@ describe(OrdersService.name, () => {
 
       expect(order).toEqual(toOrder(Arrange.createRecord()));
       expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
   });
 
@@ -215,7 +208,7 @@ describe(OrdersService.name, () => {
   });
 
   describe('updateStatus', () => {
-    it('should change the status, write the order to the outbox and publish it', async () => {
+    it('should change the status and write the order to the outbox', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.order.findUnique.mockResolvedValue({
         status: OrderStatus.New,
@@ -236,10 +229,6 @@ describe(OrdersService.name, () => {
           type: OrderEventType.Updated,
           payload: { type: OrderEventType.Updated, order },
         },
-      });
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: OrderEventType.Updated,
-        order,
       });
     });
 
@@ -280,7 +269,6 @@ describe(OrdersService.name, () => {
         service.updateStatus('o-1', OrderStatus.Ready),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
   });
 
@@ -319,7 +307,6 @@ describe(OrdersService.name, () => {
         }),
       );
       expect(spies.outboxEventMock.create).toHaveBeenCalledTimes(2);
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledTimes(2);
     });
 
     it('should skip an order an admin moved meanwhile', async () => {
@@ -335,7 +322,7 @@ describe(OrdersService.name, () => {
       await expect(service.advanceStatuses(new Date(), 20_000)).resolves.toBe(
         0,
       );
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
     });
   });
 });
@@ -346,7 +333,6 @@ interface Spies {
     order: { create: Mock; findUnique: Mock; findMany: Mock; update: Mock };
   };
   outboxEventMock: { create: Mock };
-  eventPublisherMock: { publish: Mock };
   menuClientMock: { getPricing: Mock };
 }
 
@@ -356,7 +342,6 @@ const Arrange = {
       providers: [
         OrdersService,
         { provide: PrismaService, useValue: spies.prismaMock },
-        { provide: EventPublisher, useValue: spies.eventPublisherMock },
         { provide: MenuClient, useValue: spies.menuClientMock },
         OrderStatusService,
         OrderConflictsService,
@@ -389,7 +374,6 @@ const Arrange = {
     return {
       prismaMock,
       outboxEventMock,
-      eventPublisherMock: { publish: vi.fn().mockResolvedValue(undefined) },
       menuClientMock: {
         getPricing: vi
           .fn()

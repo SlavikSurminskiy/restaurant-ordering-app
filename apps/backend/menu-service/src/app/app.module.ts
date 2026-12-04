@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { JwtAuthModule } from '@restaurant/backend-auth';
-import { EventPublisherModule } from '@restaurant/backend-events';
 import { OutboxModule } from '@restaurant/backend-outbox';
 import { DatabaseModule } from '@restaurant/database';
 
@@ -16,7 +15,6 @@ import { OrderPricingModule } from './order-pricing/order-pricing.module';
     ConfigModule.forRoot({ isGlobal: true, cache: true }),
     DatabaseModule.forRoot('MENU_SERVICE_DATABASE_URL'),
     JwtAuthModule,
-    EventPublisherModule,
     OutboxModule.forRoot({
       schema: 'menu',
       clientId: 'menu-service',

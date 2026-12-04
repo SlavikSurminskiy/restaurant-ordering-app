@@ -42,7 +42,7 @@ docker build -f libs/database/Dockerfile -t restaurant-migrate .
 
 ### Production-like stack
 
-`docker-compose.prod.yml` builds the images and runs Postgres → migrate → orders-service, auth-service, menu-service and realtime-gateway → frontend on http://localhost:8080. Traefik is the entry point, as in the cluster: it sends `/api/auth` to auth-service, `/api/menu` and `/api/discount` to menu-service, `/api/events` to realtime-gateway, `/api/orders` to orders-service and everything else to nginx, reading the routes from container labels through the Docker socket. It is a separate compose project (`restaurant-prod`) with its own volume, so it does not touch the development database:
+`docker-compose.prod.yml` builds the images and runs Postgres and Kafka (one node, topics from its own `kafka-init`, no port on the host) → migrate → orders-service, auth-service, menu-service and realtime-gateway → frontend on http://localhost:8080. Traefik is the entry point, as in the cluster: it sends `/api/auth` to auth-service, `/api/menu` and `/api/discount` to menu-service, `/api/events` to realtime-gateway, `/api/orders` to orders-service and everything else to nginx, reading the routes from container labels through the Docker socket. It is a separate compose project (`restaurant-prod`) with its own volume, so it does not touch the development database or Kafka. It checks what `pnpm start` cannot: that the Dockerfiles build, the pruned `package.json` installs with `--prod --no-optional`, the bundles start, and the containers find each other (it does not check the Kubernetes manifests):
 
 ```bash
 cp .env.prod.example .env.prod      # git-ignored; set POSTGRES_PASSWORD and a 32+ character JWT_SECRET
@@ -77,7 +77,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod down    # add -v 
     --topic menu.events --from-beginning --property print.key=true --property print.headers=true
   ```
 
-- Without `KAFKA_BROKERS` menu-service and orders-service still work; their events wait in `menu.outbox` and `orders.outbox`. `docker-compose.prod.yml` has no Kafka yet.
+- Without `KAFKA_BROKERS` menu-service and orders-service still work, but their events wait in `menu.outbox` and `orders.outbox` and the gateway streams none.
 
 ## Configuration
 

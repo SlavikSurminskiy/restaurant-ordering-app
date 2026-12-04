@@ -3,7 +3,6 @@ import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { vi } from 'vitest';
 
-import { EventPublisher } from '@restaurant/backend-events';
 import { Prisma, PrismaErrorCode, PrismaService } from '@restaurant/database';
 import { Dish, KafkaTopic, MenuEventType } from '@restaurant/shared-api-types';
 
@@ -29,21 +28,7 @@ describe(DishesService.name, () => {
       });
     });
 
-    it('should publish the created dish', async () => {
-      const { id, ...request } = Arrange.createDish();
-      const spies = Arrange.createSpies();
-      spies.prismaMock.dish.create.mockResolvedValue({ id, ...request });
-      const service = await Arrange.setup(spies);
-
-      await service.create(request);
-
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: MenuEventType.DishUpserted,
-        dish: { id, ...request },
-      });
-    });
-
-    it('should write the event into the outbox in the same transaction, keyed by the dish', async () => {
+    it('should write the event into the outbox in the same transaction, under the one menu key', async () => {
       const { id, ...request } = Arrange.createDish();
       const spies = Arrange.createSpies();
       spies.prismaMock.dish.create.mockResolvedValue({ id, ...request });
@@ -54,7 +39,7 @@ describe(DishesService.name, () => {
       expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
         data: {
           topic: KafkaTopic.MenuEvents,
-          key: id,
+          key: 'menu',
           type: MenuEventType.DishUpserted,
           payload: {
             type: MenuEventType.DishUpserted,
@@ -82,7 +67,7 @@ describe(DishesService.name, () => {
       });
     });
 
-    it('should publish the updated dish', async () => {
+    it('should write the updated dish into the outbox', async () => {
       const dish = Arrange.createDish({ available: false });
       const spies = Arrange.createSpies();
       spies.prismaMock.dish.update.mockResolvedValue(dish);
@@ -90,9 +75,11 @@ describe(DishesService.name, () => {
 
       await service.update(dish.id, { available: false });
 
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: MenuEventType.DishUpserted,
-        dish,
+      expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          key: 'menu',
+          payload: { type: MenuEventType.DishUpserted, dish },
+        }),
       });
     });
 
@@ -107,7 +94,7 @@ describe(DishesService.name, () => {
       expect(spies.prismaMock.dish.update).not.toHaveBeenCalled();
     });
 
-    it('should answer 404 when the dish is deleted meanwhile and publish nothing', async () => {
+    it('should answer 404 when the dish is deleted meanwhile and write no event', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.dish.update.mockRejectedValue(
         Arrange.createPrismaError(PrismaErrorCode.RecordNotFound),
@@ -118,7 +105,6 @@ describe(DishesService.name, () => {
         service.update(Arrange.createDish().id, { available: false }),
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
     });
 
     it.each([[{ isOpenPrice: true }], [{ price: null }]])(
@@ -159,19 +145,6 @@ describe(DishesService.name, () => {
       });
     });
 
-    it('should publish the id of the deleted dish', async () => {
-      const { id } = Arrange.createDish();
-      const spies = Arrange.createSpies();
-      const service = await Arrange.setup(spies);
-
-      await service.delete(id);
-
-      expect(spies.eventPublisherMock.publish).toHaveBeenCalledWith({
-        type: MenuEventType.DishDeleted,
-        dishId: id,
-      });
-    });
-
     it('should write the event into the outbox in the same transaction', async () => {
       const { id } = Arrange.createDish();
       const spies = Arrange.createSpies();
@@ -182,14 +155,14 @@ describe(DishesService.name, () => {
       expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
         data: {
           topic: KafkaTopic.MenuEvents,
-          key: id,
+          key: 'menu',
           type: MenuEventType.DishDeleted,
           payload: { type: MenuEventType.DishDeleted, dishId: id },
         },
       });
     });
 
-    it('should answer 404 for an unknown dish and publish nothing', async () => {
+    it('should answer 404 for an unknown dish and write no event', async () => {
       const spies = Arrange.createSpies();
       spies.prismaMock.dish.delete.mockRejectedValue(
         Arrange.createPrismaError(PrismaErrorCode.RecordNotFound),
@@ -199,7 +172,7 @@ describe(DishesService.name, () => {
       await expect(
         service.delete(Arrange.createDish().id),
       ).rejects.toBeInstanceOf(NotFoundException);
-      expect(spies.eventPublisherMock.publish).not.toHaveBeenCalled();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
     });
 
     it('should pass other errors through', async () => {
@@ -219,7 +192,6 @@ interface Spies {
     dish: { create: Mock; findUnique: Mock; update: Mock; delete: Mock };
   };
   outboxEventMock: { create: Mock };
-  eventPublisherMock: { publish: Mock };
 }
 
 const Arrange = {
@@ -228,7 +200,6 @@ const Arrange = {
       providers: [
         DishesService,
         { provide: PrismaService, useValue: spies.prismaMock },
-        { provide: EventPublisher, useValue: spies.eventPublisherMock },
       ],
     }).compile();
 
@@ -258,7 +229,6 @@ const Arrange = {
     return {
       prismaMock,
       outboxEventMock,
-      eventPublisherMock: { publish: vi.fn().mockResolvedValue(undefined) },
     };
   },
 

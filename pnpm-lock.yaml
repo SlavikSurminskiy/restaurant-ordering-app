@@ -243,9 +243,6 @@ importers:
       '@restaurant/backend-auth':
         specifier: workspace:*
         version: link:../../../libs/backend/auth
-      '@restaurant/backend-events':
-        specifier: workspace:*
-        version: link:../../../libs/backend/events
       '@restaurant/backend-outbox':
         specifier: workspace:*
         version: link:../../../libs/backend/outbox
@@ -264,9 +261,6 @@ importers:
       '@restaurant/backend-auth':
         specifier: workspace:*
         version: link:../../../libs/backend/auth
-      '@restaurant/backend-events':
-        specifier: workspace:*
-        version: link:../../../libs/backend/events
       '@restaurant/backend-outbox':
         specifier: workspace:*
         version: link:../../../libs/backend/outbox
@@ -305,12 +299,6 @@ importers:
         version: link:../../libs/shared/utils
 
   libs/backend/auth:
-    dependencies:
-      '@restaurant/shared-api-types':
-        specifier: workspace:*
-        version: link:../../shared/api-types
-
-  libs/backend/events:
     dependencies:
       '@restaurant/shared-api-types':
         specifier: workspace:*

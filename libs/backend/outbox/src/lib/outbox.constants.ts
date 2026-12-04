@@ -4,8 +4,11 @@ export const OUTBOX_OPTIONS = Symbol('OUTBOX_OPTIONS');
 /** The Kafka producer, or null when KAFKA_BROKERS is not set. */
 export const OUTBOX_PRODUCER = Symbol('OUTBOX_PRODUCER');
 
-/** How often the relay looks for unsent events when the outbox was empty. */
-export const RELAY_INTERVAL_MS = 5_000;
+/**
+ * How often the relay looks for unsent events when the outbox was empty: the delay before an event
+ * reaches SSE clients. An empty run is one short transaction (advisory lock + an index lookup).
+ */
+export const RELAY_INTERVAL_MS = 1_000;
 
 /** Events sent per transaction; a full batch is followed by the next one right away. */
 export const RELAY_BATCH_SIZE = 100;
