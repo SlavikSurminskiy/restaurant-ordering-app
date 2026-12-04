@@ -1,0 +1,124 @@
+# Kafka for the outbox relays of menu-service and orders-service: one KRaft node (controller and
+# broker in one pod), run by the Strimzi operator from these custom resources.
+#   The operator is installed with Helm first: deploy/helm/strimzi-values.yaml
+#   kubectl apply -f deploy/k8s/11-kafka.yaml
+#
+# Names in this file and how they are linked:
+#   restaurant           Kafka cluster name; the operator names everything after it:
+#                        restaurant-kafka-bootstrap:9092 is the address the services use
+#                        (KAFKA_BROKERS in 04-orders-service.yaml and 09-menu-service.yaml),
+#                        restaurant-node-0 the broker pod, data-restaurant-node-0 its volume
+#   strimzi.io/cluster   label that ties the node pool and the topics to the cluster [L]
+#   node                 node pool name, the middle part of the pod name
+#   menu.events, orders.events
+#                        topics; the same as kafka-init in docker-compose.yml and KafkaTopic in
+#                        libs/shared/api-types/src/lib/internal.ts
+#
+# Wave 4, after the Ingress: Argo CD waits for each wave to be healthy before the next, so a
+# broker that is slow to start never holds back a release of the services. Without the broker
+# the relays log a warning and the events wait in the outbox tables.
+
+# The pod (or pods) and the disk of the Kafka node.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: node
+  namespace: restaurant
+  labels:
+    strimzi.io/cluster: restaurant # [L]
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  # One node: there is no room for three, so there is no replication and a restart of the pod
+  # stops Kafka for a minute (the relays catch up afterwards).
+  replicas: 1
+  roles:
+    - controller
+    - broker
+  storage:
+    # An OCI Block Volume (oci-bv, at least 50 GB), the last 50 GB of the free 200 GB. Like the
+    # Postgres volume it lives in one availability domain, so the pod always runs in that one.
+    type: persistent-claim
+    size: 50Gi
+    # The KRaft metadata log on the same volume as the data.
+    kraftMetadata: shared
+    deleteClaim: false
+  # Memory is the tight resource on the nodes (docs/microservices.md, resources): a 512 MB heap,
+  # the rest of the limit for the page cache and the JVM itself.
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 512m
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: restaurant # [L]
+  namespace: restaurant
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  kafka:
+    version: 4.3.2
+    listeners:
+      # Plain text inside the cluster only: the namespace's pods reach it, nothing outside does.
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    config:
+      # One broker, so every replication factor and min.insync.replicas is 1.
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      # Topics come only from the KafkaTopic resources below, as kafka-init does locally.
+      auto.create.topics.enable: false
+  # The topic operator turns KafkaTopic resources into topics; no user operator (no
+  # authentication on the plain listener).
+  entityOperator:
+    topicOperator:
+      resources:
+        requests:
+          cpu: 30m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+---
+# Three partitions like locally: the events of one key (a dish, a category, an order) stay in
+# order within one partition, and up to three consumers of a group can read in parallel.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: menu-events
+  namespace: restaurant
+  labels:
+    strimzi.io/cluster: restaurant # [L]
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  topicName: menu.events
+  partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: orders-events
+  namespace: restaurant
+  labels:
+    strimzi.io/cluster: restaurant # [L]
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  topicName: orders.events
+  partitions: 3
+  replicas: 1
