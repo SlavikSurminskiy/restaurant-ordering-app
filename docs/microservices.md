@@ -94,7 +94,7 @@ Stage A:
 Stage B:
 
 6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**done**, #33); 6b outbox in `orders-service` (**done**, #34); 6c Kafka in prod (**done**: requests lowered in #35, Strimzi in #36).
-7. Gateway reads Kafka instead of HTTP; two replicas of `orders-service`. In two PRs, so the manifests never run ahead of the images: **7a** the code (gateway consumer, HTTP events removed, relay every second, menu events under one key) plus `KAFKA_BROKERS` for the gateway (**this one**); **7b** after its images run: two replicas of the gateway and of `orders-service` with `RollingUpdate`, `EVENTS_URL` removed.
+7. Gateway reads Kafka instead of HTTP; two replicas of `orders-service`. In two PRs, so the manifests never run ahead of the images: **7a** the code (gateway consumer, HTTP events removed, relay every second, menu events under one key) plus `KAFKA_BROKERS` for the gateway (**done**, #37); **7b** after its images run (**this one**): two replicas of the gateway and of `orders-service` with `RollingUpdate`, `EVENTS_URL` removed.
 8. `kitchen-service` takes over the status timer.
 9. Optional: menu projection in `orders-service`.
 
@@ -104,7 +104,7 @@ Postponed until every service in this plan is cut out; then the set of images is
 
 **Today** every merge to `main` that touches code builds all images (a static matrix in `images.yml`; the layer cache makes unchanged ones fast, but they are still built and pushed), and the `deploy` job writes the new commit tag into every `image:` line. Argo CD compares only manifest text, not image contents, so it sees every Deployment changed and restarts all pods. Consequences:
 
-- A change in one service restarts the others. orders-service and the gateway run with `strategy: Recreate`, so each merge gives them a few seconds without a pod: SSE clients reconnect, and service-to-service calls to them fail meanwhile (seen after #27: menu-service got a connect timeout to `backend:3000` during that window).
+- A change in one service restarts the others. orders-service and the gateway ran with `strategy: Recreate` until PR 7b, so each merge gave them a few seconds without a pod (seen after #27: menu-service got a connect timeout to `backend:3000` during that window); now both run two pods with `RollingUpdate`.
 - The tag says which commit built the image, not when the service last changed.
 
 **Plan:**
