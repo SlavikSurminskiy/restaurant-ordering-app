@@ -38,7 +38,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          image: ghcr.io/slaviksurminskiy/restaurant-migrate:157d0fd
+          image: ghcr.io/slaviksurminskiy/restaurant-migrate:0a7893c
           env:
             - name: POSTGRES_USER
               valueFrom:

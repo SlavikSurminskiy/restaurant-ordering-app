@@ -39,7 +39,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: realtime
-          image: ghcr.io/slaviksurminskiy/restaurant-realtime-gateway:157d0fd
+          image: ghcr.io/slaviksurminskiy/restaurant-realtime-gateway:0a7893c
           ports:
             - name: http
               containerPort: 3003
