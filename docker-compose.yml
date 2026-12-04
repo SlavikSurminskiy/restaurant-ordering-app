@@ -26,7 +26,7 @@ services:
 
   # One Kafka node in KRaft mode: broker and controller in one process, no ZooKeeper.
   kafka:
-    image: apache/kafka:4.0.1
+    image: apache/kafka:4.3.2
     restart: unless-stopped
     environment:
       # Any fixed base64 UUID (`kafka-storage.sh random-uuid`); written into the data volume on first start.
@@ -68,7 +68,7 @@ services:
   # stay in order within one partition; three let up to three consumers of a group read in
   # parallel. `$$` keeps the shell variable from compose's own interpolation.
   kafka-init:
-    image: apache/kafka:4.0.1
+    image: apache/kafka:4.3.2
     depends_on:
       kafka:
         condition: service_healthy
