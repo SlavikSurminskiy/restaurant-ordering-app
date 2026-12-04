@@ -54,7 +54,7 @@ Steps 1–6 are in place: the app is deployed to OKE (Oracle Kubernetes Engine) 
 | `oke.tf`     | `BASIC_CLUSTER` (the enhanced type is paid) with a public API endpoint, Flannel overlay; node pool of two `VM.Standard.A1.Flex` nodes, 1 OCPU / 6 GB  |
 | `outputs.tf` | availability domains and `kubeconfig_command`, which writes the cluster into `~/.kube/config`                                                         |
 
-- Always Free limits that the values are sized to: 2 OCPU / 12 GB of A1 in total (Oracle halved it from 4 / 24 in mid-2026; the two nodes use all of it), 200 GB of block volumes (two 50 GB boot volumes + the 50 GB Postgres volume), one 10 Mbps flexible load balancer.
+- Always Free limits that the values are sized to: 2 OCPU / 12 GB of A1 in total (Oracle halved it from 4 / 24 in mid-2026; the two nodes use all of it), 200 GB of block volumes (two 50 GB boot volumes + the 50 GB Postgres and Kafka volumes: all of it), one 10 Mbps flexible load balancer.
 - The node pool can no longer change. The tenancy's Container Engine limits are now `cluster-count` 0 (with 1 cluster in use) and `node-count` 0, and OKE checks the pool after an operation against them: deleting one node with `oci ce node-pool delete-node --is-decrement-size true` fails with `LimitExceeded: nodes-per-node-pool` (tried on 2026-12-04), and so would a resize, a replaced node or a new cluster. The existing cluster keeps running, but if OCI loses a node, OKE probably cannot create another; keep backups of the database: `kubectl exec -n restaurant pg-server-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > restaurant.dump` (plus `pg_dumpall --globals-only --no-role-passwords` for the roles, which a restore needs first), or a block volume backup of the Postgres volume in the OCI console, which restores into any availability domain.
 - `terraform.tfvars` (from `terraform.tfvars.example`), `*.tfstate` and `.terraform/` are git-ignored; the state is local, so it lives only on the machine that ran `terraform apply`. `.terraform.lock.hcl` is committed and pins the provider.
 - The node image OCID in `oke.tf` is per region and per Kubernetes version, and Oracle removes old images after a few months; the comment there shows how to find a newer one.
@@ -70,16 +70,17 @@ terraform apply
 
 `deploy/k8s/`, plain YAML applied in file order with `kubectl apply -f <file>`. Each file starts with a comment that lists its names and how they link to the other files.
 
-| File                       | Resources                                                                                                                                                                        |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `01-namespace.yaml`        | `Namespace` `restaurant`                                                                                                                                                         |
-| `02-postgres.yaml`         | headless `Service` `db` + `StatefulSet` `pg-server` (Postgres 18) with a 50 GB PVC on the default `oci-bv` storage class                                                         |
-| `03-migrate-job.yaml`      | `Job` with the migrate image (`prisma migrate deploy`, then the passwords of the services' database roles from `db-roles`); no seed                                              |
-| `04-orders-service.yaml`   | `ConfigMap` `orders-service-config`, `Deployment` `orders-service` (`replicas: 1`, `strategy: Recreate`: the status timer), `Service`                                            |
-| `05-frontend.yaml`         | `Deployment` + `Service` `frontend` (nginx; static files only)                                                                                                                   |
-| `08-auth-service.yaml`     | `ConfigMap` `auth-service-config`, `Deployment` `auth-service` (`replicas: 1`, `RollingUpdate`, probes on `/api/health`), `Service`; `JWT_SECRET` from the Secret `backend`      |
-| `09-menu-service.yaml`     | `ConfigMap` `menu-service-config` (`ORDER_DISCOUNT`, `EVENTS_URL`), `Deployment` `menu-service` (`replicas: 1`), `Service`; orders-service reaches it through `MENU_SERVICE_URL` |
-| `10-realtime-gateway.yaml` | `Deployment` `realtime-gateway` (`replicas: 1`, `strategy: Recreate`: the bus is in memory), `Service`; orders-service and menu-service reach it through `EVENTS_URL`            |
+| File                       | Resources                                                                                                                                                                                                                                |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `01-namespace.yaml`        | `Namespace` `restaurant`                                                                                                                                                                                                                 |
+| `02-postgres.yaml`         | headless `Service` `db` + `StatefulSet` `pg-server` (Postgres 18) with a 50 GB PVC on the default `oci-bv` storage class                                                                                                                 |
+| `03-migrate-job.yaml`      | `Job` with the migrate image (`prisma migrate deploy`, then the passwords of the services' database roles from `db-roles`); no seed                                                                                                      |
+| `04-orders-service.yaml`   | `ConfigMap` `orders-service-config`, `Deployment` `orders-service` (`replicas: 1`, `strategy: Recreate`: the status timer), `Service`                                                                                                    |
+| `05-frontend.yaml`         | `Deployment` + `Service` `frontend` (nginx; static files only)                                                                                                                                                                           |
+| `08-auth-service.yaml`     | `ConfigMap` `auth-service-config`, `Deployment` `auth-service` (`replicas: 1`, `RollingUpdate`, probes on `/api/health`), `Service`; `JWT_SECRET` from the Secret `backend`                                                              |
+| `09-menu-service.yaml`     | `ConfigMap` `menu-service-config` (`ORDER_DISCOUNT`, `EVENTS_URL`, `KAFKA_BROKERS`), `Deployment` `menu-service` (`replicas: 1`), `Service`; orders-service reaches it through `MENU_SERVICE_URL`                                        |
+| `10-realtime-gateway.yaml` | `Deployment` `realtime-gateway` (`replicas: 1`, `strategy: Recreate`: the bus is in memory), `Service`; orders-service and menu-service reach it through `EVENTS_URL`                                                                    |
+| `11-kafka.yaml`            | Strimzi `KafkaNodePool` `node` (one KRaft controller + broker, 512 MB heap, 50 GB PVC), `Kafka` `restaurant` (plain listener 9092, topic operator), `KafkaTopic`s `menu.events` and `orders.events`; needs the Strimzi operator (step 6) |
 
 Secrets are not in the repository. Create them after the namespace and before `02-postgres.yaml`:
 
@@ -121,18 +122,19 @@ Check: `kubectl -n restaurant get certificate` shows `READY True`; `curl -I http
 
 1. A merge to `main` → `images.yml` builds the images tagged with the short SHA and runs the migrate smoke test.
 2. Its `deploy` job replaces the tag in the `image:` lines of `deploy/k8s` with `sed` and pushes `build(deploy): images <sha>` to `main` as `github-actions[bot]`. The commit touches only `deploy/`, so `images.yml` does not run again.
-3. Argo CD polls the repository every 3 minutes, sees the new tags and syncs in waves: everything else (wave 0) → the migrate `Job` as a `Sync` hook, recreated on every sync (wave 1) → `frontend` and the services (wave 2) → the Ingress (wave 3), so a path switches to a new service only after its pods are ready. A failed migration stops the sync, and the old pods keep running.
+3. Argo CD polls the repository every 3 minutes, sees the new tags and syncs in waves: everything else (wave 0) → the migrate `Job` as a `Sync` hook, recreated on every sync (wave 1) → `frontend` and the services (wave 2) → the Ingress (wave 3), so a path switches to a new service only after its pods are ready → Kafka (wave 4, last, so a broker that is slow to start never holds back the services). A failed migration stops the sync, and the old pods keep running.
 
-| File                               | Purpose                                                                                                                     |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `deploy/helm/argocd-values.yaml`   | Argo CD chart without dex, notifications and the ApplicationSet controller (memory); the install command is at the top      |
-| `deploy/argocd/restaurant.yaml`    | `Application` `restaurant`: repo, `main`, `deploy/k8s` → namespace `restaurant`; automated sync with `prune` and `selfHeal` |
-| `argocd.argoproj.io/*` annotations | in `01` (the namespace is never pruned), `03` (hook, wave 1), `04`/`05`/`08`/`09`/`10` (wave 2), `07` (wave 3)              |
+| File                               | Purpose                                                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `deploy/helm/argocd-values.yaml`   | Argo CD chart without dex, notifications and the ApplicationSet controller (memory); the install command is at the top        |
+| `deploy/argocd/restaurant.yaml`    | `Application` `restaurant`: repo, `main`, `deploy/k8s` → namespace `restaurant`; automated sync with `prune` and `selfHeal`   |
+| `argocd.argoproj.io/*` annotations | in `01` (the namespace is never pruned), `03` (hook, wave 1), `04`/`05`/`08`/`09`/`10` (wave 2), `07` (wave 3), `11` (wave 4) |
 
 - Secrets created by hand and `restaurant-tls` are not in git; Argo CD did not create them, so `prune` leaves them alone.
 - `selfHeal` reverts manual `kubectl` changes to resources from `deploy/k8s`; change the files instead. To pause it, turn off auto-sync in the UI.
 - No Ingress for Argo CD: `kubectl -n argocd port-forward svc/argocd-server 8443:443` → https://localhost:8443, user `admin`, password from `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}"` (base64).
-- Traefik, cert-manager and metrics-server stay Helm releases installed by hand; they could become Argo CD applications or Terraform `helm_release` later.
+- **Strimzi** (`deploy/helm/strimzi-values.yaml`, operator in the namespace `strimzi`, watching only `restaurant`) runs Kafka from the custom resources in `11-kafka.yaml`; the chart installs the CRDs, so it goes before `11`. Check: `kubectl -n restaurant get kafka,kafkatopic` shows `READY True`.
+- Traefik, cert-manager, metrics-server and Strimzi stay Helm releases installed by hand; they could become Argo CD applications or Terraform `helm_release` later.
 - **metrics-server** (`deploy/helm/metrics-server-values.yaml`, in `kube-system`) makes `kubectl top nodes` and `kubectl top pods -A` work. The requests in `deploy/k8s` come from its numbers: the scheduler places pods by requests, so a request far above real use wastes a node's capacity.
 
 Order: the Argo CD chart → `kubectl apply -f deploy/argocd/restaurant.yaml` (after `deploy/` is on `main`).

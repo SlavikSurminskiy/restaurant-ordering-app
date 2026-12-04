@@ -1,0 +1,19 @@
+# Strimzi cluster operator: runs Kafka in Kubernetes from custom resources (Kafka, KafkaNodePool,
+# KafkaTopic in deploy/k8s/11-kafka.yaml). Installed with Helm from the project's OCI registry
+# (no `helm repo add` needed); the chart also installs the CRDs:
+#   helm install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator --version 1.3.1 -n strimzi --create-namespace -f deploy/helm/strimzi-values.yaml
+
+# The operator lives in its own namespace and manages Kafka resources only in `restaurant`
+# (it gets RoleBindings there, not cluster-wide rights to every namespace).
+watchNamespaces:
+  - restaurant
+
+# The chart asks for 200m CPU; the nodes are short of CPU requests, and the operator is idle
+# between reconciliations (every 2 minutes). The memory limit stays the chart's: a JVM.
+resources:
+  requests:
+    cpu: 50m
+    memory: 384Mi
+  limits:
+    cpu: 1000m
+    memory: 384Mi
