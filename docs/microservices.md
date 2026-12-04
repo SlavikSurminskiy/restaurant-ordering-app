@@ -74,7 +74,7 @@ The shared instance is a conscious compromise: shared resources and one point of
 
 ## Stage B: Kafka
 
-- **Where Kafka runs.** Locally in Docker Compose (`apache/kafka`, KRaft) next to Postgres (**done**, with kafka-ui). In prod either **Strimzi** in OKE (one KRaft broker, about 1–1.5 GB of memory, and the last 50 GB of the Always Free block volume limit) or the **Aiven** free tier (5 topics × 2 partitions, 250 KiB/s, powers off when idle). The service code is the same; only `KAFKA_BROKERS` and TLS/SASL settings differ.
+- **Where Kafka runs.** Locally in Docker Compose (`apache/kafka`, KRaft) next to Postgres (**done**, with kafka-ui). In prod **Strimzi** in OKE (**chosen, done**: one KRaft node, `deploy/k8s/11-kafka.yaml`; about 1–1.5 GB of memory and the last 50 GB of the Always Free block volume limit) rather than the **Aiven** free tier (5 topics × 2 partitions, 250 KiB/s, powers off when idle). The service code is the same; only `KAFKA_BROKERS` and TLS/SASL settings differ.
 - **Transactional outbox.** A service writes the event into an `outbox` table in the same transaction as the data change; a relay moves it to Kafka. Without it, a crash between "commit" and "publish" loses or invents an event. **Chosen:** `libs/backend/outbox`, a polling relay inside each service (every 5 s, an advisory lock so one replica sends, in id order); see [architecture.md](architecture.md#kafka-and-the-transactional-outbox). `LISTEN/NOTIFY` to wake the relay instead of polling is possible later; Debezium (reading the WAL) is too heavy for the cluster.
 - **Gateway fan-out.** Each gateway replica reads every event, so each uses its own consumer group; then `orders-service` and the gateway can run several replicas ([deployment.md, step 8](deployment.md#8-several-backend-replicas)).
 - **`kitchen-service`.** The order-status timer becomes a consumer of `order.created` that emits status changes; `orders-service` stays the only writer of `orders`. Topics keyed by `orderId` keep one order's events in order; consumers are idempotent; failures go to a dead-letter topic.
@@ -93,7 +93,7 @@ Stage A:
 
 Stage B:
 
-6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**done**, #33); 6b outbox in `orders-service` (**this one**); 6c Kafka in prod.
+6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**done**, #33); 6b outbox in `orders-service` (**done**, #34); 6c Kafka in prod (**this one**: requests lowered first in #35, then Strimzi).
 7. Gateway reads Kafka instead of HTTP; two replicas of `orders-service`.
 8. `kitchen-service` takes over the status timer.
 9. Optional: menu projection in `orders-service`.
@@ -120,5 +120,5 @@ The scheduler places pods by their **requests**, not by real use. Each node (1 O
 
 - **Requests follow measured use** (2026-12-04): the services and Postgres request 50m CPU, `frontend` 20m; memory requests sit above the idle use, and the limits leave room for load. This frees about 480m CPU for stage B.
 - **The nodes cannot grow.** Always Free A1 is now 2 OCPU / 12 GB in total, which the two nodes already use, and the tenancy's OKE limits block any change of the node pool ([deployment.md](deployment.md#3-oke-cluster-with-terraform)). A single 2-OCPU node would save the per-node system pods but cannot be reached: deleting a node is refused, and a new cluster would be too.
-- **Stage B fits only with small requests.** Strimzi (operator, one KRaft broker with a 512 MB heap, topic operator) needs about 200m CPU and 1.5 GiB of real memory; memory is the tight part. Aiven instead of an in-cluster broker stays the fallback.
+- **Stage B fits only with small requests.** Strimzi (operator, one KRaft broker with a 512 MB heap, topic operator) requests about 180m CPU; on 2026-12-04 the broker used 56m and 412 MiB (limit 1 GiB), the topic operator 145 MiB, and its node (AD-1) about 75% of its memory. Memory is the tight part: watch `kubectl top nodes`. Aiven instead of an in-cluster broker stays the fallback.
 - Several replicas of a stateless service (for a node failure) cost one more request each.
