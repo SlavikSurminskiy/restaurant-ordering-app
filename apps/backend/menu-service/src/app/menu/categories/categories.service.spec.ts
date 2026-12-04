@@ -46,7 +46,7 @@ describe(CategoriesService.name, () => {
       });
     });
 
-    it('should write the event into the outbox in the same transaction, keyed by the category', async () => {
+    it('should write the event into the outbox in the same transaction, under the one menu key', async () => {
       const category = Arrange.createCategory();
       const spies = Arrange.createSpies();
       spies.prismaMock.category.create.mockResolvedValue(category);
@@ -57,7 +57,7 @@ describe(CategoriesService.name, () => {
       expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
         data: {
           topic: KafkaTopic.MenuEvents,
-          key: category.id,
+          key: 'menu',
           type: MenuEventType.CategoryUpserted,
           payload: { type: MenuEventType.CategoryUpserted, category },
         },

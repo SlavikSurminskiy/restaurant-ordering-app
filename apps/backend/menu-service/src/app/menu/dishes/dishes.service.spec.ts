@@ -43,7 +43,7 @@ describe(DishesService.name, () => {
       });
     });
 
-    it('should write the event into the outbox in the same transaction, keyed by the dish', async () => {
+    it('should write the event into the outbox in the same transaction, under the one menu key', async () => {
       const { id, ...request } = Arrange.createDish();
       const spies = Arrange.createSpies();
       spies.prismaMock.dish.create.mockResolvedValue({ id, ...request });
@@ -54,7 +54,7 @@ describe(DishesService.name, () => {
       expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
         data: {
           topic: KafkaTopic.MenuEvents,
-          key: id,
+          key: 'menu',
           type: MenuEventType.DishUpserted,
           payload: {
             type: MenuEventType.DishUpserted,
@@ -182,7 +182,7 @@ describe(DishesService.name, () => {
       expect(spies.outboxEventMock.create).toHaveBeenCalledWith({
         data: {
           topic: KafkaTopic.MenuEvents,
-          key: id,
+          key: 'menu',
           type: MenuEventType.DishDeleted,
           payload: { type: MenuEventType.DishDeleted, dishId: id },
         },

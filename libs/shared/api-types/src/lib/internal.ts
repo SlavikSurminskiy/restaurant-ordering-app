@@ -8,7 +8,8 @@ export const INTERNAL_EVENTS_PATH = 'internal/events';
 
 /**
  * Kafka topics (created by kafka-init in docker-compose.yml). The value of a message is a
- * `ServerEvent` as JSON, the key the id of the changed entity, and the headers `eventId`, `type`
+ * `ServerEvent` as JSON, the key `menu` for every menu event (one partition, so they stay in order)
+ * or the order id, and the headers `eventId`, `type`
  * and `occurredAt`.
  */
 export const KafkaTopic = {
