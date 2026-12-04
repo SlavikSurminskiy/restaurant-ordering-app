@@ -28,7 +28,7 @@ This is a prototype built to show the frontend architecture and real-time flow. 
 ### Real-time at scale
 
 - **HTTP/2 through a reverse proxy** (Caddy or nginx with TLS). Over HTTP/1.1 a browser keeps at most 6 connections per origin, and every SSE stream holds one; HTTP/2 multiplexes them over one connection. The proxy must not buffer `/api/events`.
-- **A shared event bus** (Redis pub/sub or PostgreSQL `LISTEN/NOTIFY`) so several backend instances can publish to every client.
+- **A shared event bus** so several backend instances can publish to every client: **done** with Kafka ([architecture.md](architecture.md#real-time-events-sse)); Redis pub/sub or PostgreSQL `LISTEN/NOTIFY` would do it without new infrastructure.
 - **Resumable streams:** entity versions and `Last-Event-ID`, so a reconnecting client gets only what it missed instead of a full snapshot.
 - Optionally one stream per resource with a server-sent snapshot followed by `{ upserted, removed }` batches, which moves the snapshot/buffer protocol from the client to the server (keeping an HTTP fallback when the stream is blocked).
 - A client watchdog: send the heartbeat as a named event and reconnect when nothing arrives for ~50 s; ignore malformed events instead of stopping the stream.

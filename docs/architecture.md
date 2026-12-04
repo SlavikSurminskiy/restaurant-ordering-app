@@ -6,14 +6,13 @@
 apps/
   frontend/      Angular: standalone, signals, zoneless, OnPush, Material + CDK, NgRx SignalStore
   backend/       NestJS services, one folder each:
-    orders-service/    orders, the order-status timer; sends order events to the gateway and, through its outbox, to Kafka
+    orders-service/    orders, the order-status timer; writes order events into its outbox for Kafka
     auth-service/      login, logout, me; signs the JWT cookie
-    menu-service/      menu, categories, dishes, discount; sends menu events to the gateway and, through its outbox, to Kafka
-    realtime-gateway/  @Sse(), EventBus (in-memory, RxJS); no database
+    menu-service/      menu, categories, dishes, discount; writes menu events into its outbox for Kafka
+    realtime-gateway/  @Sse() from the events in Kafka, EventBus (in-memory, RxJS); no database
 libs/
   backend/
     auth/        JwtAuthModule, guards, decorators: JWT verification for every backend service
-    events/      EventPublisher: POST events to the gateway
     outbox/      OutboxModule: transactional outbox and its relay to Kafka
   shared/
     api-types/   API types shared by frontend and backend: DTOs, contracts, event payloads
@@ -27,9 +26,8 @@ apps/frontend ──SSE /api/events──► apps/backend/realtime-gateway
 apps/frontend ──/api/auth────► apps/backend/auth-service
 apps/frontend ──/api/menu, /api/discount──► apps/backend/menu-service
 apps/backend/orders-service ──POST /internal/order-pricing──► apps/backend/menu-service
-apps/backend/menu-service, apps/backend/orders-service ──POST /internal/events──► apps/backend/realtime-gateway (EventBus → SSE)
-apps/backend/menu-service ──menu.outbox → OutboxRelay──► Kafka topic menu.events (no consumer yet)
-apps/backend/orders-service ──orders.outbox → OutboxRelay──► Kafka topic orders.events (no consumer yet)
+apps/backend/menu-service ──menu.outbox → OutboxRelay──► Kafka topic menu.events ──┐
+apps/backend/orders-service ──orders.outbox → OutboxRelay──► Kafka topic orders.events ─┴► apps/backend/realtime-gateway (KafkaEvents → EventBus → SSE)
 apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-service ──► libs/backend/auth
 apps/frontend ──► libs/shared/api-types ◄── the backend services
 apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-service ──► libs/database ──Prisma Client──► PostgreSQL
@@ -42,7 +40,6 @@ apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-servic
 | `auth-service`     | `apps/backend/auth-service`     | —                              |
 | `menu-service`     | `apps/backend/menu-service`     | —                              |
 | `realtime-gateway` | `apps/backend/realtime-gateway` | —                              |
-| `backend-events`   | `libs/backend/events`           | `@restaurant/backend-events`   |
 | `backend-outbox`   | `libs/backend/outbox`           | `@restaurant/backend-outbox`   |
 | `backend-auth`     | `libs/backend/auth`             | `@restaurant/backend-auth`     |
 | `shared-api-types` | `libs/shared/api-types`         | `@restaurant/shared-api-types` |
@@ -66,22 +63,25 @@ The frontend cannot import `@restaurant/database`: lint fails if it does. Prisma
 
 `GET /api/events` is a Server-Sent Events stream served by realtime-gateway (`apps/backend/realtime-gateway/src/app/events/`):
 
-- `EventBus` is an in-memory RxJS `Subject` in the gateway. Services publish to it with `EventPublisher` (`@restaurant/backend-events`): an awaited `POST /internal/events`, called only after a successful write.
-- Clients receive events in the order they were published: `publish()` waits until the gateway has the event, and each client has one ordered stream. So publish synchronously after the transaction commits and before returning the response, never before the commit or in the background. Combined with foreign keys (a dish needs a committed category; a category with dishes can't be deleted), this guarantees that `menu.category.upserted` arrives before the dishes of that category, and `menu.dish.deleted` before `menu.category.deleted`. When one request changes several entities, publish parents before children.
+- `EventBus` is an in-memory RxJS `Subject` in the gateway, fed by `KafkaEvents` (`events/kafka-events/`) from the topics `menu.events` and `orders.events` ([Kafka](#kafka-and-the-transactional-outbox)). The services write their events into their outbox tables in the transaction of the change; nothing reaches the gateway over HTTP.
+- Every gateway replica reads every event: each is its own consumer group (`realtime-gateway-<host name>`, the pod name in Kubernetes), starts at the end of the topics and commits no offsets, because clients load a snapshot anyway. So the gateway can run several replicas. A replica that has just started (or rejoins its group after a crash) gets no events for a few seconds, until Kafka assigns it the partitions; a client connected to it then sees an event late only on its next reconnect.
+- Clients receive the events of one Kafka key in the order they were written. All menu events share the key `menu` (one partition), and the outbox relay sends rows in `id` order, so combined with foreign keys (a dish needs a committed category; a category with dishes can't be deleted) `menu.category.upserted` arrives before the dishes of that category, and `menu.dish.deleted` before `menu.category.deleted`. Order events are keyed by the order id, so one order's events stay in order. When one request changes several entities, write parents before children.
+- The delay from a commit to the browser is up to about a second: the relay looks for new rows every second.
+- At least once: the gateway drops a repeated `eventId` per topic (it remembers the last 1000), so a batch the relay sends again after a crash does not reach clients twice.
 - Events are not stored: a client gets only events published while it is connected. So a client opens the stream first and buffers events, then loads the snapshot (`GET /api/menu`, `GET /api/orders`), then applies the buffer on top; it repeats this after every reconnect. On the frontend `LiveResourceFactoryService` (`shared/domain/sse`) does this for `MenuDomainService.streamMenu()` and `OrdersDomainService.streamOrders()`; all of them share one connection, which `SseDataAccessService` opens for the first subscriber and closes after the last one. Events carry no version, so this order is what keeps an older snapshot from overwriting a newer event.
 - Event payloads are the `ServerEvent` union in `libs/shared/api-types/src/lib/events.ts`, discriminated by `type`; the type names live in the `MenuEventType` enum (`menu.category.upserted`, `menu.dish.deleted`, …), so code never spells them as strings. Each is sent as the `data` of a default `message` event, so the client needs one `onmessage` handler. `*.upserted` events carry the full entity, not a diff.
 - Every 20 s the stream sends an SSE comment (`: heartbeat`), which `EventSource` ignores. It keeps idle connections from being dropped by proxies; the Angular dev proxy passes the stream through without buffering.
 - On shutdown `EventBus` completes, which ends open streams, and the gateway is created with `forceCloseConnections`, so `app.close()` doesn't wait for keep-alive sockets of connected clients.
-- `menu.*` events are published by the admin menu endpoints in menu-service (`apps/backend/menu-service/src/app/menu/categories/`, `dishes/`) through `EventPublisher` and go to every client. A failed send is logged, not thrown: the change is committed, and a client that missed it reloads the snapshot when its stream reconnects. `order.*` events are published by `apps/backend/orders-service/src/app/orders/` (also through `EventPublisher`) and go only to the order's owner and to admins. `EventsService` does this filtering with a `switch` over every event type, so a new type does not compile until it is handled; the stream reads the auth cookie once on connect, which is why clients reconnect after login and logout.
+- `menu.*` events come from the admin menu endpoints in menu-service (`apps/backend/menu-service/src/app/menu/categories/`, `dishes/`) and go to every client. `order.*` events come from `apps/backend/orders-service/src/app/orders/` and go only to the order's owner and to admins. `EventsService` does this filtering with a `switch` over every event type, so a new type does not compile until it is handled; the stream reads the auth cookie once on connect, which is why clients reconnect after login and logout.
 
 ## Kafka and the transactional outbox
 
-Stage B of [microservices.md](microservices.md#stage-b-kafka) has started: menu and order events go to Kafka as well, each service through its own transactional outbox. The gateway still gets them over HTTP; nothing reads the topic yet.
+Stage B of [microservices.md](microservices.md#stage-b-kafka): menu and order events go to Kafka, each service through its own transactional outbox, and the realtime gateway reads them for SSE ([real-time events](#real-time-events-sse)).
 
-- **Writing.** menu-service changes a category or a dish and creates a `MenuOutboxEvent` with the same transaction client (`tx.menuOutboxEvent.create({ data: menuOutboxEvent(event) })`, `menu-events.ts`) inside the same `prisma.$transaction`, so the row in `menu.outbox` and the change are committed together or not at all. orders-service does the same with `OrderOutboxEvent` (`orders.outbox`, `orders-events.ts`) when it creates an order and on every status change, the admin's and the timer's. After the commit both still post the event to the gateway over HTTP.
-- **Relaying.** `OutboxRelay` runs in the service (`OutboxModule.forRoot({ schema, clientId, table })`, where `table` picks the service's outbox model, e.g. `(db) => db.menuOutboxEvent`; the relay works through the `OutboxTable` interface that every such model fits, with Prisma calls and no SQL except the advisory lock). Every 5 s, in one transaction, it takes `pg_try_advisory_xact_lock` on the table name, reads up to 100 unsent rows in `id` order, sends them with an idempotent producer (`acks` all) and sets `sentAt`. The lock lets one replica relay at a time, so events leave in order; a full batch is followed by the next one right away. Sent rows are deleted after a day.
-- **Messages.** Topics `menu.events` and `orders.events` (3 partitions each, created by `kafka-init` in `docker-compose.yml`; broker auto-creation is off). The key is the id of the changed category, dish or order, so one entity's events stay in one partition and in order; the value is the `ServerEvent` JSON; headers `eventId` (the outbox row id), `type`, `occurredAt`. Topic names are `KafkaTopic` in `libs/shared/api-types/src/lib/internal.ts`.
-- **Guarantees.** At least once: a crash between the send and the commit sends the batch again, so consumers must deduplicate by `eventId`. While Kafka is down the service keeps working; the relay logs one warning per outage and sends the waiting rows when Kafka is back. Without `KAFKA_BROKERS` the relay does not start and rows wait in the table.
+- **Writing.** menu-service changes a category or a dish and creates a `MenuOutboxEvent` with the same transaction client (`tx.menuOutboxEvent.create({ data: menuOutboxEvent(event) })`, `menu-events.ts`) inside the same `prisma.$transaction`, so the row in `menu.outbox` and the change are committed together or not at all. orders-service does the same with `OrderOutboxEvent` (`orders.outbox`, `orders-events.ts`) when it creates an order and on every status change, the admin's and the timer's.
+- **Relaying.** `OutboxRelay` runs in the service (`OutboxModule.forRoot({ schema, clientId, table })`, where `table` picks the service's outbox model, e.g. `(db) => db.menuOutboxEvent`; the relay works through the `OutboxTable` interface that every such model fits, with Prisma calls and no SQL except the advisory lock). Every second, in one transaction, it takes `pg_try_advisory_xact_lock` on the table name, reads up to 100 unsent rows in `id` order, sends them with an idempotent producer (`acks` all) and sets `sentAt`. The lock lets one replica relay at a time, so events leave in order; a full batch is followed by the next one right away. Sent rows are deleted after a day.
+- **Messages.** Topics `menu.events` and `orders.events` (3 partitions each, created by `kafka-init` in `docker-compose.yml`; broker auto-creation is off). The key is `menu` for every menu event (`MENU_EVENTS_KEY` in `menu-events.ts`: one partition keeps the order between a category and its dishes) and the order id for order events, so one key's events stay in one partition and in order; the value is the `ServerEvent` JSON; headers `eventId` (the outbox row id), `type`, `occurredAt`. Topic names are `KafkaTopic` in `libs/shared/api-types/src/lib/internal.ts`.
+- **Guarantees.** At least once: a crash between the send and the commit sends the batch again, so consumers must deduplicate by `eventId` (the gateway does). While Kafka is down the service keeps working; the relay logs one warning per outage and sends the waiting rows when Kafka is back. Without `KAFKA_BROKERS` the relay does not start and rows wait in the table.
 - **Prod.** One Strimzi-managed KRaft node in the cluster (`deploy/k8s/11-kafka.yaml`, operator from `deploy/helm/strimzi-values.yaml`); the services reach it at `restaurant-kafka-bootstrap:9092`, plain text inside the cluster. The topics are `KafkaTopic` resources (the topic operator creates them), like `kafka-init` locally. One node means no replication: a restart of the broker pauses the relays, and they catch up afterwards.
 - **Client.** `@platformatic/kafka`: pure JavaScript, so the images keep `--no-optional` (its native CRC32 is optional, with a WASM fallback). It is ESM-only; the CommonJS bundles load it through `require()` of ES modules, which Node 22.12+ supports.
 
