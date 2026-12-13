@@ -5,6 +5,7 @@ import { OutboxModule } from '@restaurant/backend-outbox';
 import { DatabaseModule } from '@restaurant/database';
 
 import { HealthModule } from './health/health.module';
+import { KitchenEventsModule } from './kitchen-events/kitchen-events.module';
 import { OrdersModule } from './orders/orders.module';
 
 @Module({
@@ -19,6 +20,7 @@ import { OrdersModule } from './orders/orders.module';
     }),
     HealthModule,
     OrdersModule,
+    KitchenEventsModule,
   ],
 })
 export class AppModule {}
