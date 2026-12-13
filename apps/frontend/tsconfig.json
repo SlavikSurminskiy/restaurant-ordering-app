@@ -25,6 +25,9 @@
       "@restaurant/frontend/data-access/orders": [
         "./src/app/shared/data-access/orders/index.ts"
       ],
+      "@restaurant/frontend/data-access/kitchen": [
+        "./src/app/shared/data-access/kitchen/index.ts"
+      ],
       "@restaurant/frontend/domain/menu": [
         "./src/app/shared/domain/menu/index.ts"
       ],
@@ -39,6 +42,9 @@
       ],
       "@restaurant/frontend/domain/orders": [
         "./src/app/shared/domain/orders/index.ts"
+      ],
+      "@restaurant/frontend/domain/kitchen": [
+        "./src/app/shared/domain/kitchen/index.ts"
       ],
       "@restaurant/frontend/ui": ["./src/app/shared/ui/index.ts"],
       "@restaurant/frontend/core/http": ["./src/app/core/http/index.ts"],
