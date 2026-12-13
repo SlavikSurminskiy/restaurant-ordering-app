@@ -116,7 +116,6 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set in .env.prod (at least 32 characters)}
       MENU_SERVICE_URL: http://menu-service:3002
       KAFKA_BROKERS: kafka:9092
-      ORDER_STATUS_STEP_SECONDS: ${ORDER_STATUS_STEP_SECONDS:-20}
     depends_on:
       migrate:
         condition: service_completed_successfully

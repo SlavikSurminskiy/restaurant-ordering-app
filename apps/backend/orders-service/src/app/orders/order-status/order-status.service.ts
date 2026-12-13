@@ -13,13 +13,9 @@ export interface StatusChange {
 
 @Injectable()
 export class OrderStatusService {
-  next(status: OrderStatus): OrderStatus | null {
-    return nextOrderStatus(status);
-  }
-
   /** An admin may move an order forward (skipping steps) or cancel it, until it is final. */
   canChange({ from, to }: StatusChange): boolean {
-    if (this.next(from) === null) {
+    if (nextOrderStatus(from) === null) {
       return false;
     }
 

@@ -11,7 +11,6 @@ import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { OrderConflictsService } from './order-conflicts/order-conflicts.service';
 import { OrderStatusService } from './order-status/order-status.service';
-import { OrderStatusTimer } from './order-status-timer/order-status-timer';
 
 @Module({
   imports: [
@@ -34,7 +33,6 @@ import { OrderStatusTimer } from './order-status-timer/order-status-timer';
     MenuClient,
     OrderConflictsService,
     OrderStatusService,
-    OrderStatusTimer,
   ],
   exports: [OrdersService],
 })
