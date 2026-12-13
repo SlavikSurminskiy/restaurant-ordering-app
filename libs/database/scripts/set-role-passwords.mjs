@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 /** Role → the variable with its password. Keep in sync with the `service_db_roles` migration. */
 const ROLES = {
   auth_service: 'AUTH_SERVICE_DB_PASSWORD',
+  kitchen_service: 'KITCHEN_SERVICE_DB_PASSWORD',
   menu_service: 'MENU_SERVICE_DB_PASSWORD',
   orders_service: 'ORDERS_SERVICE_DB_PASSWORD',
 };

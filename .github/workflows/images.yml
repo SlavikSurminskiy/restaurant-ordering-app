@@ -1,9 +1,9 @@
 name: Images
 
-# Builds the orders-service, auth-service, menu-service, realtime-gateway, frontend and migrate images
-# for arm64 (the Oracle Cloud Ampere A1 nodes) and pushes them to GHCR, tagged with the short
-# commit SHA (plus `main` on the main branch). On main it then commits the new tag into
-# deploy/k8s, which Argo CD deploys.
+# Builds the orders-service, auth-service, menu-service, kitchen-service, realtime-gateway, frontend
+# and migrate images for arm64 (the Oracle Cloud Ampere A1 nodes) and pushes them to GHCR, tagged
+# with the short commit SHA (plus `main` on the main branch). On main it then commits the new tag
+# into deploy/k8s, which Argo CD deploys.
 on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'deploy/**']
@@ -41,6 +41,8 @@ jobs:
             dockerfile: apps/backend/auth-service/Dockerfile
           - name: restaurant-menu-service
             dockerfile: apps/backend/menu-service/Dockerfile
+          - name: restaurant-kitchen-service
+            dockerfile: apps/backend/kitchen-service/Dockerfile
           - name: restaurant-realtime-gateway
             dockerfile: apps/backend/realtime-gateway/Dockerfile
           - name: restaurant-frontend
@@ -96,7 +98,7 @@ jobs:
         run: |
           docker run --rm --network host \
             -e DATABASE_URL=postgresql://app:app@127.0.0.1:5432/app \
-            -e AUTH_SERVICE_DB_PASSWORD=auth -e MENU_SERVICE_DB_PASSWORD=menu -e ORDERS_SERVICE_DB_PASSWORD=orders \
+            -e AUTH_SERVICE_DB_PASSWORD=auth -e MENU_SERVICE_DB_PASSWORD=menu -e ORDERS_SERVICE_DB_PASSWORD=orders -e KITCHEN_SERVICE_DB_PASSWORD=kitchen \
             "$REGISTRY/restaurant-migrate:${{ steps.tag.outputs.short-sha }}"
           docker exec postgres psql -U app -d app -c 'SELECT migration_name, finished_at FROM _prisma_migrations'
 
@@ -127,7 +129,7 @@ jobs:
 
       - name: Set image tags
         run: |
-          sed -i -E "s#(image: $REGISTRY/restaurant-(orders-service|auth-service|menu-service|realtime-gateway|frontend|migrate)):.*#\1:${SOURCE_SHA::7}#" deploy/k8s/*.yaml
+          sed -i -E "s#(image: $REGISTRY/restaurant-(orders-service|auth-service|menu-service|kitchen-service|realtime-gateway|frontend|migrate)):.*#\1:${SOURCE_SHA::7}#" deploy/k8s/*.yaml
           git diff
 
       - name: Commit and push

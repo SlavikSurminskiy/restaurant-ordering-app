@@ -15,6 +15,7 @@ COPY apps/backend/auth-service/package.json apps/backend/auth-service/
 COPY apps/backend/orders-service/package.json apps/backend/orders-service/
 COPY apps/frontend/package.json apps/frontend/
 COPY apps/backend/menu-service/package.json apps/backend/menu-service/
+COPY apps/backend/kitchen-service/package.json apps/backend/kitchen-service/
 COPY apps/backend/realtime-gateway/package.json apps/backend/realtime-gateway/
 COPY libs/backend/auth/package.json libs/backend/auth/
 COPY libs/backend/outbox/package.json libs/backend/outbox/

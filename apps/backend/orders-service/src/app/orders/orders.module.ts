@@ -36,5 +36,6 @@ import { OrderStatusTimer } from './order-status-timer/order-status-timer';
     OrderStatusService,
     OrderStatusTimer,
   ],
+  exports: [OrdersService],
 })
 export class OrdersModule {}

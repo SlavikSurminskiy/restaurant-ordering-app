@@ -7,7 +7,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["auth", "menu", "orders"]
+  schemas  = ["auth", "menu", "orders", "kitchen"]
 }
 
 /// Money fields (price, unitPrice, subtotal, discount, total) are integers in cents: 12550 = $125.50.
@@ -28,6 +28,14 @@ enum OrderStatus {
   CANCELLED
 
   @@schema("orders")
+}
+
+enum KitchenOrderStatus {
+  NEW
+  PREPARING
+  READY
+
+  @@schema("kitchen")
 }
 
 model User {
@@ -141,4 +149,32 @@ model OrderItem {
   @@index([dishId])
   @@map("order_items")
   @@schema("orders")
+}
+
+model KitchenOutboxEvent {
+  id        BigInt    @id @default(autoincrement())
+  topic     String
+  /// Kafka message key: the order id, so the events of one order stay in order.
+  key       String
+  type      String
+  payload   Json
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+
+  @@index([id], where: { sentAt: null })
+  @@map("outbox")
+  @@schema("kitchen")
+}
+
+model KitchenOrder {
+  id        String             @id @db.Uuid
+  status    KitchenOrderStatus
+  userName  String
+  items     Json
+  createdAt DateTime
+  orderUpdatedAt DateTime
+
+  @@index([createdAt])
+  @@map("orders")
+  @@schema("kitchen")
 }

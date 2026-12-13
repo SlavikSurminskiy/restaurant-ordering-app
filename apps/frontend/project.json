@@ -65,7 +65,8 @@
         "orders-service:serve",
         "auth-service:serve",
         "menu-service:serve",
-        "realtime-gateway:serve"
+        "realtime-gateway:serve",
+        "kitchen-service:serve"
       ],
       "options": {
         "proxyConfig": "apps/frontend/proxy.conf.mjs",

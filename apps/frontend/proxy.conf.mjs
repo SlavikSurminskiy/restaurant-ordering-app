@@ -16,6 +16,10 @@ export default {
     target: `http://localhost:${process.env.MENU_SERVICE_PORT ?? 3002}`,
     secure: false,
   },
+  '/api/kitchen': {
+    target: `http://localhost:${process.env.KITCHEN_SERVICE_PORT ?? 3004}`,
+    secure: false,
+  },
   '/api/orders': {
     target: `http://localhost:${process.env.ORDERS_SERVICE_PORT ?? 3000}`,
     secure: false,

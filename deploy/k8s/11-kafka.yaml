@@ -10,7 +10,7 @@
 #                        restaurant-node-0 the broker pod, data-restaurant-node-0 its volume
 #   strimzi.io/cluster   label that ties the node pool and the topics to the cluster [L]
 #   node                 node pool name, the middle part of the pod name
-#   menu.events, orders.events
+#   menu.events, orders.events, kitchen.events, kitchen-service.dlq, orders-service.dlq
 #                        topics; the same as kafka-init in docker-compose.yml and KafkaTopic in
 #                        libs/shared/api-types/src/lib/internal.ts
 #
@@ -121,4 +121,47 @@ metadata:
 spec:
   topicName: orders.events
   partitions: 3
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: kitchen-events
+  namespace: restaurant
+  labels:
+    strimzi.io/cluster: restaurant # [L]
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  topicName: kitchen.events
+  partitions: 3
+  replicas: 1
+---
+# Dead letters: events a consumer could not process. One partition, read by hand.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: kitchen-service-dlq
+  namespace: restaurant
+  labels:
+    strimzi.io/cluster: restaurant # [L]
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  topicName: kitchen-service.dlq
+  partitions: 1
+  replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: orders-service-dlq
+  namespace: restaurant
+  labels:
+    strimzi.io/cluster: restaurant # [L]
+  annotations:
+    argocd.argoproj.io/sync-wave: '4'
+spec:
+  topicName: orders-service.dlq
+  partitions: 1
   replicas: 1

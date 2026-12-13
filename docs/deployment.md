@@ -94,10 +94,18 @@ kubectl -n restaurant create secret generic backend --from-literal=JWT_SECRET="$
 kubectl -n restaurant create secret generic db-roles \
   --from-literal=auth-service="$(openssl rand -hex 24)" \
   --from-literal=menu-service="$(openssl rand -hex 24)" \
-  --from-literal=orders-service="$(openssl rand -hex 24)"
+  --from-literal=orders-service="$(openssl rand -hex 24)" \
+  --from-literal=kitchen-service="$(openssl rand -hex 24)"
 ```
 
-The services never see `postgres` (the owner): each connects as its own role (`auth_service`, `menu_service`, `orders_service`) with data access to its own schema only. The roles and their grants come from a migration; the migrate Job sets their passwords from `db-roles` on every run, so a new password is a changed Secret and a sync (then restart the service, which reads the variable at start).
+The services never see `postgres` (the owner): each connects as its own role (`auth_service`, `menu_service`, `orders_service`, `kitchen_service`) with data access to its own schema only. The roles and their grants come from a migration; the migrate Job sets their passwords from `db-roles` on every run, so a new password is a changed Secret and a sync (then restart the service, which reads the variable at start).
+
+A new service role needs its key in the existing Secret **before** the release that adds the role is merged: the Job reads every key, so without it the pod fails with `CreateContainerConfigError` and the sync waits. For `kitchen_service`:
+
+```bash
+kubectl -n restaurant patch secret db-roles --type merge \
+  -p "{\"stringData\":{\"kitchen-service\":\"$(openssl rand -hex 24)\"}}"
+```
 
 A new release by hand: change the image tags in `03`–`05` and `08`–`10`, delete the finished `Job` (its template can't be changed) and apply `03`, then `05`, `08`, `09`, `10`, `07` and `04`. With Argo CD ([step 6](#6-gitops-argo-cd)) this happens on its own after every merge to `main`.
 

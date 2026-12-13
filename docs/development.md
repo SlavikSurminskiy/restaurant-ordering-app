@@ -31,18 +31,19 @@ docker build -f apps/backend/orders-service/Dockerfile -t restaurant-orders-serv
 docker build -f apps/backend/auth-service/Dockerfile -t restaurant-auth-service .
 docker build -f apps/backend/menu-service/Dockerfile -t restaurant-menu-service .
 docker build -f apps/backend/realtime-gateway/Dockerfile -t restaurant-realtime-gateway .
+docker build -f apps/backend/kitchen-service/Dockerfile -t restaurant-kitchen-service .
 docker build -f apps/frontend/Dockerfile -t restaurant-frontend .
 docker build -f libs/database/Dockerfile -t restaurant-migrate .
 ```
 
-- **Migrate** runs `prisma migrate deploy` against `DATABASE_URL`, then sets the passwords of the services' database roles from `AUTH_SERVICE_DB_PASSWORD`, `MENU_SERVICE_DB_PASSWORD` and `ORDERS_SERVICE_DB_PASSWORD`, and exits: 0 when the database is up to date, non-zero on failure, so the services can start only after it succeeds. Run it before every release. It holds the Prisma CLI (at the root `package.json` version) with the schema and migrations; it does not seed.
+- **Migrate** runs `prisma migrate deploy` against `DATABASE_URL`, then sets the passwords of the services' database roles from `AUTH_SERVICE_DB_PASSWORD`, `MENU_SERVICE_DB_PASSWORD`, `ORDERS_SERVICE_DB_PASSWORD` and `KITCHEN_SERVICE_DB_PASSWORD`, and exits: 0 when the database is up to date, non-zero on failure, so the services can start only after it succeeds. Run it before every release. It holds the Prisma CLI (at the root `package.json` version) with the schema and migrations; it does not seed.
 - **Orders service** listens on 3000 and needs `ORDERS_SERVICE_DATABASE_URL` (as the role `orders_service`) and `JWT_SECRET` (at least 32 characters, because the image sets `NODE_ENV=production`). It does not run migrations.
 - **Auth service** listens on 3001 and needs `AUTH_SERVICE_DATABASE_URL` (as `auth_service`) and the same `JWT_SECRET`; `JWT_TTL` sets the token lifetime. It does not run migrations.
 - **Frontend** is nginx on 8080 (non-root). It serves the Angular build, falls back to `index.html` for client-side routes and answers `404` for any `/api` path; Traefik routes `/api/*` to the services before nginx. The config is `apps/frontend/nginx.conf.template`.
 
 ### Production-like stack
 
-`docker-compose.prod.yml` builds the images and runs Postgres and Kafka (one node, topics from its own `kafka-init`, no port on the host) → migrate → orders-service, auth-service, menu-service and realtime-gateway → frontend on http://localhost:8080. Traefik is the entry point, as in the cluster: it sends `/api/auth` to auth-service, `/api/menu` and `/api/discount` to menu-service, `/api/events` to realtime-gateway, `/api/orders` to orders-service and everything else to nginx, reading the routes from container labels through the Docker socket. It is a separate compose project (`restaurant-prod`) with its own volume, so it does not touch the development database or Kafka. It checks what `pnpm start` cannot: that the Dockerfiles build, the pruned `package.json` installs with `--prod --no-optional`, the bundles start, and the containers find each other (it does not check the Kubernetes manifests):
+`docker-compose.prod.yml` builds the images and runs Postgres and Kafka (one node, topics from its own `kafka-init`, no port on the host) → migrate → orders-service, auth-service, menu-service, realtime-gateway and kitchen-service → frontend on http://localhost:8080. Traefik is the entry point, as in the cluster: it sends `/api/auth` to auth-service, `/api/menu` and `/api/discount` to menu-service, `/api/events` to realtime-gateway, `/api/orders` to orders-service, `/api/kitchen` to kitchen-service and everything else to nginx, reading the routes from container labels through the Docker socket. It is a separate compose project (`restaurant-prod`) with its own volume, so it does not touch the development database or Kafka. It checks what `pnpm start` cannot: that the Dockerfiles build, the pruned `package.json` installs with `--prod --no-optional`, the bundles start, and the containers find each other (it does not check the Kubernetes manifests):
 
 ```bash
 cp .env.prod.example .env.prod      # git-ignored; set POSTGRES_PASSWORD and a 32+ character JWT_SECRET

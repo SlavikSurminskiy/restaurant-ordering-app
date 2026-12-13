@@ -272,6 +272,72 @@ describe(OrdersService.name, () => {
     });
   });
 
+  describe('applyKitchenStep', () => {
+    it('should apply one step and write the order to the outbox', async () => {
+      const spies = Arrange.createSpies();
+      const service = await Arrange.setup(spies);
+
+      const order = await service.applyKitchenStep('o-1', {
+        from: OrderStatus.New,
+        to: OrderStatus.Preparing,
+      });
+
+      expect(order).not.toBeNull();
+      expect(spies.prismaMock.order.update).toHaveBeenCalledWith({
+        where: { id: 'o-1', status: OrderStatus.New },
+        data: { status: OrderStatus.Preparing },
+        include: ORDER_INCLUDE,
+      });
+      expect(spies.outboxEventMock.create).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      [OrderStatus.New, OrderStatus.Ready],
+      [OrderStatus.Ready, OrderStatus.New],
+      [OrderStatus.Preparing, OrderStatus.Cancelled],
+      [OrderStatus.Completed, OrderStatus.Completed],
+    ])('should ignore the step %s -> %s', async (from, to) => {
+      const spies = Arrange.createSpies();
+      const service = await Arrange.setup(spies);
+
+      await expect(
+        service.applyKitchenStep('o-1', { from, to }),
+      ).resolves.toBeNull();
+      expect(spies.prismaMock.order.update).not.toHaveBeenCalled();
+    });
+
+    it('should return null when the order is missing or changed meanwhile', async () => {
+      const spies = Arrange.createSpies();
+      spies.prismaMock.order.update.mockRejectedValue(
+        Arrange.createPrismaError(PrismaErrorCode.RecordNotFound),
+      );
+      const service = await Arrange.setup(spies);
+
+      await expect(
+        service.applyKitchenStep('o-1', {
+          from: OrderStatus.New,
+          to: OrderStatus.Preparing,
+        }),
+      ).resolves.toBeNull();
+      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
+    });
+
+    it('should rethrow other database errors', async () => {
+      const spies = Arrange.createSpies();
+      spies.prismaMock.order.update.mockRejectedValue(
+        new Error('Connection lost'),
+      );
+      const service = await Arrange.setup(spies);
+
+      await expect(
+        service.applyKitchenStep('o-1', {
+          from: OrderStatus.New,
+          to: OrderStatus.Preparing,
+        }),
+      ).rejects.toThrow('Connection lost');
+    });
+  });
+
   describe('advanceStatuses', () => {
     it('should move orders that waited a full step one status on', async () => {
       const now = new Date('2026-10-25T10:00:20.000Z');

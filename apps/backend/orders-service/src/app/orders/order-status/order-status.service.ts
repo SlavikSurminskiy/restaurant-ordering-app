@@ -1,13 +1,10 @@
 import { Injectable } from '@nestjs/common';
 
 import { OrderStatus } from '@restaurant/shared-api-types';
-
-const SEQUENCE: readonly OrderStatus[] = [
-  OrderStatus.New,
-  OrderStatus.Preparing,
-  OrderStatus.Ready,
-  OrderStatus.Completed,
-];
+import {
+  nextOrderStatus,
+  ORDER_STATUS_SEQUENCE,
+} from '@restaurant/shared-utils';
 
 export interface StatusChange {
   from: OrderStatus;
@@ -17,9 +14,7 @@ export interface StatusChange {
 @Injectable()
 export class OrderStatusService {
   next(status: OrderStatus): OrderStatus | null {
-    const index = SEQUENCE.indexOf(status);
-
-    return index >= 0 ? (SEQUENCE[index + 1] ?? null) : null;
+    return nextOrderStatus(status);
   }
 
   /** An admin may move an order forward (skipping steps) or cancel it, until it is final. */
@@ -30,7 +25,7 @@ export class OrderStatusService {
 
     return (
       to === OrderStatus.Cancelled ||
-      SEQUENCE.indexOf(to) > SEQUENCE.indexOf(from)
+      ORDER_STATUS_SEQUENCE.indexOf(to) > ORDER_STATUS_SEQUENCE.indexOf(from)
     );
   }
 }

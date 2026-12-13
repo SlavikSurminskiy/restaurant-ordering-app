@@ -76,9 +76,14 @@ services:
     command:
       - |
         set -e
-        for topic in menu.events orders.events; do
+        for topic in menu.events orders.events kitchen.events; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
             --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+        # Dead letters: events a consumer could not process. One partition, read by hand.
+        for topic in kitchen-service.dlq orders-service.dlq; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
+            --topic "$$topic" --partitions 1 --replication-factor 1
         done
 
   # Web UI for topics, partitions, messages and consumer groups: http://localhost:8090

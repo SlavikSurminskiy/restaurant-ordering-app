@@ -17,7 +17,7 @@ import {
   OrderEventType,
   CreateOrderRequest,
 } from '@restaurant/shared-api-types';
-import { calculateTotals } from '@restaurant/shared-utils';
+import { calculateTotals, nextOrderStatus } from '@restaurant/shared-utils';
 
 import { MenuClient } from './menu-client/menu-client.service';
 import { OrderConflictsService } from './order-conflicts/order-conflicts.service';
@@ -144,6 +144,17 @@ export class OrdersService {
     }
 
     return order;
+  }
+
+  async applyKitchenStep(
+    id: string,
+    change: StatusChange,
+  ): Promise<Order | null> {
+    if (nextOrderStatus(change.from) !== change.to) {
+      return null;
+    }
+
+    return this.#moveStatus(id, change);
   }
 
   /** Moves every order that has been in its status for `stepMs` one step on; returns how many moved. */
