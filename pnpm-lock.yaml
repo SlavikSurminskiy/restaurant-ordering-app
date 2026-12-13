@@ -238,6 +238,27 @@ importers:
         specifier: ^2.3.0
         version: 2.8.1
 
+  apps/backend/kitchen-service:
+    dependencies:
+      '@restaurant/backend-auth':
+        specifier: workspace:*
+        version: link:../../../libs/backend/auth
+      '@restaurant/backend-outbox':
+        specifier: workspace:*
+        version: link:../../../libs/backend/outbox
+      '@restaurant/database':
+        specifier: workspace:*
+        version: link:../../../libs/database
+      '@restaurant/shared-api-types':
+        specifier: workspace:*
+        version: link:../../../libs/shared/api-types
+      '@restaurant/shared-utils':
+        specifier: workspace:*
+        version: link:../../../libs/shared/utils
+      tslib:
+        specifier: ^2.3.0
+        version: 2.8.1
+
   apps/backend/menu-service:
     dependencies:
       '@restaurant/backend-auth':
@@ -5329,6 +5350,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   globals@14.0.0:
     resolution: {integrity: sha512-oahGvuMGQlPw/ivIYBjVSrWAfWLBeku5tpPE2fOPLi+WHffIWbuh2tCjhyQhTBPMf5E9jDEH4FOmTYgYwbKwtQ==}
