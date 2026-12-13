@@ -1,6 +1,12 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import { PrismaClient } from '../generated/prisma/client';
+import type {
+  KafkaTopic,
+  Order,
+  OrderUpdatedEvent,
+} from '@restaurant/shared-api-types';
+
+import { Prisma, PrismaClient } from '../generated/prisma/client';
 
 import { menu } from './menu';
 import { orders } from './orders';
@@ -70,10 +76,44 @@ function orderDiscount(): number {
   return Number.isInteger(discount) && discount > 0 ? discount : 0;
 }
 
+/** The topic orders-service's outbox relay sends the seed's events to. */
+const ORDER_EVENTS_TOPIC = 'orders.events' satisfies KafkaTopic;
+
+/**
+ * Like `ORDER_INCLUDE` and `toOrder` in orders-service (orders.constants.ts,
+ * orders.mapper.ts): a change to the `Order` event there belongs here too.
+ */
+const ORDER_ITEMS = { items: { orderBy: { name: 'asc' } } } as const;
+
+type SeedOrderRecord = Prisma.OrderGetPayload<{ include: typeof ORDER_ITEMS }>;
+
+function toOrder(record: SeedOrderRecord): Order {
+  return {
+    id: record.id,
+    userId: record.userId,
+    userName: record.userName,
+    status: record.status,
+    items: record.items.map(({ id, dishId, name, unitPrice, quantity }) => ({
+      id,
+      dishId,
+      name,
+      unitPrice,
+      quantity,
+    })),
+    subtotal: record.subtotal,
+    discount: record.discount,
+    total: record.total,
+    createdAt: record.createdAt.toISOString(),
+    updatedAt: record.updatedAt.toISOString(),
+  };
+}
+
 /**
  * Puts the demo orders back to their seeded status and time on every run, so
- * the orders page starts with every status; the backend timer then moves the
- * active ones on live.
+ * the orders page starts with every status. Each reset also writes an
+ * `order.updated` event into orders-service's outbox, in the same transaction,
+ * so kitchen-service puts the open ones on its board (and drops the others)
+ * as it does for real orders.
  */
 async function seedOrders(): Promise<void> {
   const now = Date.now();
@@ -107,21 +147,38 @@ async function seedOrders(): Promise<void> {
       createdAt: new Date(now - order.minutesAgo * 60_000),
     };
 
-    await prisma.order.upsert({
-      where: {
-        userId_idempotencyKey: {
-          userId: user.id,
-          idempotencyKey: order.idempotencyKey,
+    await prisma.$transaction(async (tx) => {
+      const record = await tx.order.upsert({
+        where: {
+          userId_idempotencyKey: {
+            userId: user.id,
+            idempotencyKey: order.idempotencyKey,
+          },
         },
-      },
-      update: { ...data, items: { deleteMany: {}, create: items } },
-      create: {
-        ...data,
-        userId: user.id,
-        userName: user.name,
-        idempotencyKey: order.idempotencyKey,
-        items: { create: items },
-      },
+        update: { ...data, items: { deleteMany: {}, create: items } },
+        create: {
+          ...data,
+          userId: user.id,
+          userName: user.name,
+          idempotencyKey: order.idempotencyKey,
+          items: { create: items },
+        },
+        include: ORDER_ITEMS,
+      });
+      const event: OrderUpdatedEvent = {
+        type: 'order.updated',
+        order: toOrder(record),
+      };
+
+      await tx.orderOutboxEvent.create({
+        data: {
+          topic: ORDER_EVENTS_TOPIC,
+          key: record.id,
+          type: event.type,
+          // Plain JSON; the interfaces have no index signature, hence the cast.
+          payload: event as unknown as Prisma.InputJsonValue,
+        },
+      });
     });
   }
 }
