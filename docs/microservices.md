@@ -39,7 +39,7 @@ One Postgres instance: schemas auth | menu | orders, one database user per servi
 | ------------------ | --------------------------------------------------------------------- | ---------------------------------------- |
 | `auth-service`     | login, logout, me; issues the JWT cookie                              | schema `auth`: `users`                   |
 | `menu-service`     | categories, dishes, discount; publishes `menu.*`                      | schema `menu`: `categories`, `dishes`    |
-| `orders-service`   | orders, 409 conflicts, the status timer (until stage B)               | schema `orders`: `orders`, `order_items` |
+| `orders-service`   | orders, 409 conflicts; until PR 8b also the status timer              | schema `orders`: `orders`, `order_items` |
 | `realtime-gateway` | `GET /api/events` (SSE) with the "own orders / admin sees all" filter | none                                     |
 
 Shared code in Nx:
@@ -95,7 +95,7 @@ Stage B:
 
 6. Kafka locally and in prod; outbox in `menu-service` and `orders-service`. In three PRs: **6a** Kafka in local compose, `libs/backend/outbox`, outbox in `menu-service` (**done**, #33); 6b outbox in `orders-service` (**done**, #34); 6c Kafka in prod (**done**: requests lowered in #35, Strimzi in #36).
 7. Gateway reads Kafka instead of HTTP; two replicas of `orders-service`. In two PRs, so the manifests never run ahead of the images: **7a** the code (gateway consumer, HTTP events removed, relay every second, menu events under one key) plus `KAFKA_BROKERS` for the gateway (**done**, #37); **7b** after its images run (**this one**): two replicas of the gateway and of `orders-service` with `RollingUpdate`, `EVENTS_URL` removed.
-8. `kitchen-service` takes over from the status timer. In three PRs: **8a** kitchen-service (API, its copy of the orders, outbox, dead-letter topics) and the `kitchen.events` consumer in orders-service, each service with its own consumer, while the timer still runs and kitchen-service is not deployed (**this one**); 8b the kitchen-service Deployment and Ingress path, and the timer removed; 8c the kitchen board in the frontend.
+8. `kitchen-service` takes over from the status timer. In three PRs: **8a** kitchen-service (API, its copy of the orders, outbox, dead-letter topics) and the `kitchen.events` consumer in orders-service, each service with its own consumer, while the timer still runs and kitchen-service is not deployed (**done**, #39); **8b** the kitchen-service Deployment and Ingress path, the timer removed, the seed writes order events for its demo orders (**this one**); 8c the kitchen board in the frontend.
 9. Optional: menu projection in `orders-service`.
 
 ## Later: build and deploy only what changed

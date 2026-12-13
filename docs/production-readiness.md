@@ -10,7 +10,7 @@ This is a prototype built to show the frontend architecture and real-time flow. 
 | Event bus        | In memory (RxJS `Subject`), one backend instance. Events are not stored.                                                               |
 | Auth             | Stateless JWT in an httpOnly cookie: no token revocation, the role is trusted until the token expires, no rate limit on login.         |
 | Discount         | One fixed discount for every order (`ORDER_DISCOUNT`), not chosen or entered by the user.                                              |
-| Order statuses   | A timer stands in for the kitchen.                                                                                                     |
+| Order statuses   | Admins move orders on the kitchen board; there is no kitchen role.                                                                     |
 | Seed             | Demo users and orders; the demo orders are reset on every `pnpm start`.                                                                |
 | Real-time        | One SSE stream for all events; no detection of a half-open connection beyond the browser's own reconnect and a 20 s heartbeat comment. |
 | Tests            | Unit and component tests only; no end-to-end tests.                                                                                    |

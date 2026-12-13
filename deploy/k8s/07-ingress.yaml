@@ -11,6 +11,7 @@
 #   menu-service         Service from 09-menu-service.yaml
 #   realtime-gateway     Service from 10-realtime-gateway.yaml
 #   orders-service       Service from 04-orders-service.yaml
+#   kitchen-service      Service from 12-kitchen-service.yaml
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -55,6 +56,13 @@ spec:
             backend:
               service:
                 name: orders-service
+                port:
+                  name: http
+          - path: /api/kitchen
+            pathType: Prefix
+            backend:
+              service:
+                name: kitchen-service
                 port:
                   name: http
           - path: /api/menu

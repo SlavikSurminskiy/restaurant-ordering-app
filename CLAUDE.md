@@ -33,7 +33,7 @@ Add `--skip-nx-cache` when you need a real re-run; Nx caches build/lint/test.
 ```
 apps/frontend            Angular SPA; /api/auth → auth-service, /api/menu and /api/discount → menu-service, /api/events → realtime-gateway, /api/orders → orders-service, /api/kitchen → kitchen-service (apps/frontend/proxy.conf.mjs; in deployments Traefik routes by path, nginx serves only static files)
 apps/backend/<service>   NestJS services (stage A of docs/microservices.md), each with global prefix /api:
-  orders-service         orders and the order-status timer (the rest of the old monolith); applies the kitchen's steps from kitchen.events
+  orders-service         orders (the rest of the old monolith); applies the kitchen's steps from kitchen.events
   auth-service           login, logout, me; the only service that signs the JWT
   menu-service           menu, categories, dishes, discount; writes menu.* events into its outbox for Kafka
   realtime-gateway       SSE (GET /api/events) from an in-memory EventBus fed by a Kafka consumer (KafkaEvents); no database

@@ -157,32 +157,6 @@ export class OrdersService {
     return this.#moveStatus(id, change);
   }
 
-  /** Moves every order that has been in its status for `stepMs` one step on; returns how many moved. */
-  async advanceStatuses(now: Date, stepMs: number): Promise<number> {
-    const due = await this.prisma.order.findMany({
-      where: {
-        status: {
-          in: [OrderStatus.New, OrderStatus.Preparing, OrderStatus.Ready],
-        },
-        updatedAt: { lte: new Date(now.getTime() - stepMs) },
-      },
-      select: { id: true, status: true },
-      orderBy: { updatedAt: 'asc' },
-    });
-
-    let moved = 0;
-
-    for (const { id, status } of due) {
-      const next = this.orderStatus.next(status);
-
-      if (next && (await this.#moveStatus(id, { from: status, to: next }))) {
-        moved++;
-      }
-    }
-
-    return moved;
-  }
-
   async #findByKey(
     userId: string,
     idempotencyKey: string,

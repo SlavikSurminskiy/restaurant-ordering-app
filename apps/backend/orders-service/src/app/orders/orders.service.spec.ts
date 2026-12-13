@@ -337,60 +337,6 @@ describe(OrdersService.name, () => {
       ).rejects.toThrow('Connection lost');
     });
   });
-
-  describe('advanceStatuses', () => {
-    it('should move orders that waited a full step one status on', async () => {
-      const now = new Date('2026-10-25T10:00:20.000Z');
-      const spies = Arrange.createSpies();
-      spies.prismaMock.order.findMany.mockResolvedValue([
-        { id: 'o-1', status: OrderStatus.New },
-        { id: 'o-2', status: OrderStatus.Ready },
-      ]);
-      const service = await Arrange.setup(spies);
-
-      await expect(service.advanceStatuses(now, 20_000)).resolves.toBe(2);
-
-      expect(spies.prismaMock.order.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            status: {
-              in: [OrderStatus.New, OrderStatus.Preparing, OrderStatus.Ready],
-            },
-            updatedAt: { lte: new Date('2026-10-25T10:00:00.000Z') },
-          },
-        }),
-      );
-      expect(spies.prismaMock.order.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'o-1', status: OrderStatus.New },
-          data: { status: OrderStatus.Preparing },
-        }),
-      );
-      expect(spies.prismaMock.order.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'o-2', status: OrderStatus.Ready },
-          data: { status: OrderStatus.Completed },
-        }),
-      );
-      expect(spies.outboxEventMock.create).toHaveBeenCalledTimes(2);
-    });
-
-    it('should skip an order an admin moved meanwhile', async () => {
-      const spies = Arrange.createSpies();
-      spies.prismaMock.order.findMany.mockResolvedValue([
-        { id: 'o-1', status: OrderStatus.New },
-      ]);
-      spies.prismaMock.order.update.mockRejectedValue(
-        Arrange.createPrismaError(PrismaErrorCode.RecordNotFound),
-      );
-      const service = await Arrange.setup(spies);
-
-      await expect(service.advanceStatuses(new Date(), 20_000)).resolves.toBe(
-        0,
-      );
-      expect(spies.outboxEventMock.create).not.toHaveBeenCalled();
-    });
-  });
 });
 
 interface Spies {

@@ -20,7 +20,7 @@ Conventions and project layout are in [architecture.md](architecture.md); this p
 - **Idempotent checkout.** The client creates an `Idempotency-Key` per checkout attempt and reuses it on retry; the server has a unique `(userId, idempotencyKey)` constraint and returns the existing order when two requests race. A lost response can be retried safely, and a double click never creates two orders. Any change to the cart starts a new key.
 - **The client sends the prices it showed.** The server compares them with the menu and answers `409 { conflicts }` (price changed, unavailable, removed) without creating anything. The cart also checks itself against the live menu and blocks checkout while it is out of date, so the 409 dialog is a last line of defence for changes that arrive during checkout.
 - **Order lines copy the dish name and price.** Past orders stay correct when the menu changes or a dish is deleted.
-- **Statuses move on a server timer.** NEW → PREPARING → READY → COMPLETED every `ORDER_STATUS_STEP_SECONDS`, based on `updatedAt`, so it survives restarts; admins can move an order on or cancel it.
+- **Statuses move by hand.** NEW → PREPARING → READY → COMPLETED one step at a time on the kitchen board (kitchen-service sends the step to orders-service through Kafka), or any step forward or a cancel from the orders page; both are for admins. Before stage B a server timer moved them every 20 s.
 
 ## Frontend
 

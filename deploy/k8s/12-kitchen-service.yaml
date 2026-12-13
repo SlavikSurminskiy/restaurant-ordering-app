@@ -1,0 +1,118 @@
+# Kitchen service (the kitchen board API for admins): settings, a pod and an in-cluster address.
+#   kubectl apply -f deploy/k8s/12-kitchen-service.yaml
+#
+# Names in this file and how they are linked:
+#   kitchen-service-config  ConfigMap name; the Deployment loads all its keys as env variables
+#   kitchen-service   Deployment name and Service name; the Ingress (07-ingress.yaml) sends
+#                     /api/kitchen here
+#   role: kitchen     label; it only has to be the same in the three places marked [L]
+#   http              port name; the Service's targetPort and the probes refer to it
+#   postgres, backend, db-roles
+#                     Secrets created by hand (docs/deployment.md, step 4); db-roles holds the
+#                     password of this service's database role. JWT_SECRET verifies the admin's
+#                     cookie
+#   db                host name = the Service from 02-postgres.yaml
+#   restaurant-kafka-bootstrap
+#                     host name = the Service Strimzi creates for 11-kafka.yaml (KAFKA_BROKERS)
+
+# Non-secret settings. Changing them does not restart running pods:
+# run `kubectl -n restaurant rollout restart deployment kitchen-service` afterwards.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kitchen-service-config
+  namespace: restaurant
+data:
+  # Where OrderEventsConsumer reads orders.events (its copy of the open orders) and where the
+  # outbox relay sends kitchen.outbox (the admin's steps, for orders-service): the bootstrap
+  # Service of 11-kafka.yaml.
+  KAFKA_BROKERS: restaurant-kafka-bootstrap:9092
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kitchen-service
+  namespace: restaurant
+  annotations:
+    # After the migrate Job (wave 1), with the other services; before the Ingress (wave 3).
+    argocd.argoproj.io/sync-wave: '2'
+spec:
+  # One while CPU on the nodes is tight. A second pod would need no change: it joins the
+  # consumer group `kitchen-service` and gets its own partitions of orders.events, and the
+  # outbox relay's advisory lock lets one pod send at a time. The default RollingUpdate starts
+  # the new pod before the old one stops.
+  replicas: 1
+  selector:
+    matchLabels:
+      role: kitchen # [L] which pods this Deployment owns
+  template:
+    metadata:
+      labels:
+        role: kitchen # [L] the label every created pod gets
+    spec:
+      # Without it Kubernetes adds KITCHEN_SERVICE_PORT=tcp://<ip>:3004 for the Service
+      # `kitchen-service`, the same variable the app reads as its port (see 04-orders-service.yaml).
+      enableServiceLinks: false
+      containers:
+        - name: kitchen
+          image: ghcr.io/slaviksurminskiy/restaurant-kitchen-service:571c8d6
+          ports:
+            - name: http
+              containerPort: 3004
+          envFrom:
+            - configMapRef:
+                name: kitchen-service-config
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: POSTGRES_DB
+            # Its own database role, with access to the kitchen schema only.
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-roles
+                  key: kitchen-service
+            # $(NAME) is replaced with the variables defined above in this list.
+            - name: KITCHEN_SERVICE_DATABASE_URL
+              value: postgresql://kitchen_service:$(DB_PASSWORD)@db:5432/$(POSTGRES_DB)
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: backend
+                  key: JWT_SECRET
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 3
+          # Requests like orders-service (Prisma, a Kafka consumer and the outbox relay); a lower
+          # memory limit, since it serves only the admins' board. CPU is the scarce resource
+          # (docs/microservices.md, resources).
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kitchen-service
+  namespace: restaurant
+spec:
+  selector:
+    role: kitchen # [L] sends traffic to the ready pods with this label
+  ports:
+    - name: http
+      port: 3004
+      targetPort: http

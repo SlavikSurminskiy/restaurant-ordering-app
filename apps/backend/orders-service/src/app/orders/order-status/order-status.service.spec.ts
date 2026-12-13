@@ -5,27 +5,6 @@ import { OrderStatus } from '@restaurant/shared-api-types';
 import { OrderStatusService } from './order-status.service';
 
 describe(OrderStatusService.name, () => {
-  describe('next', () => {
-    it.each([
-      [OrderStatus.New, OrderStatus.Preparing],
-      [OrderStatus.Preparing, OrderStatus.Ready],
-      [OrderStatus.Ready, OrderStatus.Completed],
-    ])('should move %s on to %s', async (from, to) => {
-      const service = await Arrange.setup();
-
-      expect(service.next(from)).toBe(to);
-    });
-
-    it.each([[OrderStatus.Completed], [OrderStatus.Cancelled]])(
-      'should not move %s on',
-      async (status) => {
-        const service = await Arrange.setup();
-
-        expect(service.next(status)).toBeNull();
-      },
-    );
-  });
-
   describe('canChange', () => {
     it.each([
       [OrderStatus.New, OrderStatus.Preparing],

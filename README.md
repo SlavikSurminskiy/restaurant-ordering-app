@@ -37,7 +37,7 @@ Details and the reasoning behind each: [docs/decisions.md](docs/decisions.md). P
 
 ## Deliberate simplifications
 
-No request-body validation on the backend, an in-memory event bus for one instance, stateless JWT without revocation or rate limiting, one global discount, a timer instead of a kitchen, no end-to-end tests. The full list: [docs/production-readiness.md](docs/production-readiness.md#deliberate-simplifications).
+No request-body validation on the backend, an in-memory event bus for one instance, stateless JWT without revocation or rate limiting, one global discount, a kitchen board for admins instead of a kitchen role, no end-to-end tests. The full list: [docs/production-readiness.md](docs/production-readiness.md#deliberate-simplifications).
 
 ## Production readiness
 
