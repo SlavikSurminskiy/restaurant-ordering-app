@@ -1,4 +1,4 @@
-# Orders service (orders, 409 conflicts, the order-status timer): settings, two pods and an
+# Orders service (orders, 409 conflicts, the kitchen's steps from kitchen.events): settings, two pods and an
 # in-cluster address for them.
 #   kubectl apply -f deploy/k8s/04-orders-service.yaml
 #
@@ -25,11 +25,11 @@ metadata:
   name: orders-service-config
   namespace: restaurant
 data:
-  ORDER_STATUS_STEP_SECONDS: '20'
   # Where orders asks for prices, availability and the discount while placing an order.
   MENU_SERVICE_URL: http://menu-service:3002
-  # Where the outbox relay sends orders.outbox (the gateway reads it from there): the bootstrap
-  # Service of 11-kafka.yaml.
+  # Where the outbox relay sends orders.outbox (the gateway and kitchen-service read it from
+  # there) and where KitchenEventsConsumer reads kitchen.events: the bootstrap Service of
+  # 11-kafka.yaml.
   KAFKA_BROKERS: restaurant-kafka-bootstrap:9092
 ---
 apiVersion: apps/v1
@@ -41,10 +41,9 @@ metadata:
     # After the migrate Job (wave 1), with the other services; before the Ingress (wave 3).
     argocd.argoproj.io/sync-wave: '2'
 spec:
-  # Two, so a restarted or rescheduled pod does not take the orders API down. Both run the
-  # order-status timer, which is safe: a status changes only `where status = <the old one>`, so
-  # when both pick the same order one update wins and the other finds nothing and skips it. Both
-  # run the outbox relay too; its advisory lock lets one send at a time.
+  # Two, so a restarted or rescheduled pod does not take the orders API down. Both read
+  # kitchen.events in one consumer group, so Kafka gives each pod its own partitions. Both run
+  # the outbox relay too; its advisory lock lets one send at a time.
   replicas: 2
   # The default RollingUpdate: a new pod starts and gets ready before an old one stops, so a
   # release has no gap.
