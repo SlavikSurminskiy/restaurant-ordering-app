@@ -5,6 +5,7 @@ A real-time restaurant ordering prototype: an Nx monorepo with an Angular 22 fro
 - **Menu setup** (admins): categories and dishes, prices, availability and open-price dishes; every change reaches open menus immediately.
 - **Menu and cart:** a large virtualized menu, quantities, prices entered for open-price dishes, a fixed discount, and a checkout that never places an order twice and warns about menu changes first.
 - **Orders:** a page where statuses update live; customers see their own orders, admins see all of them.
+- **Kitchen board** (admins): open orders in New / Preparing / Ready columns; one click moves an order a step on, through kitchen-service and Kafka, and every open board and orders page follows live.
 
 ## Running the project
 
