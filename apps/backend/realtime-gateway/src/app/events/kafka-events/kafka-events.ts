@@ -7,13 +7,14 @@ import {
 } from '@nestjs/common';
 import type { MessagesStream } from '@platformatic/kafka';
 
-import { KafkaTopic, ServerEvent } from '@restaurant/shared-api-types';
+import { ServerEvent } from '@restaurant/shared-api-types';
 
 import { EventBus } from '../event-bus/event-bus';
 import {
   KAFKA_CONSUMER,
   RECONNECT_DELAY_MS,
   SEEN_EVENTS_PER_TOPIC,
+  SSE_TOPICS,
 } from './kafka-events.constants';
 import type { EventMessage, EventsConsumer } from './kafka-events.types';
 
@@ -85,7 +86,7 @@ export class KafkaEvents
 
     try {
       const stream = await this.consumer.consume({
-        topics: Object.values(KafkaTopic),
+        topics: SSE_TOPICS,
         mode: 'latest',
         autocommit: false,
       });
