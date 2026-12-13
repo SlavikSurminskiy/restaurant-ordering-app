@@ -6,10 +6,11 @@
 apps/
   frontend/      Angular: standalone, signals, zoneless, OnPush, Material + CDK, NgRx SignalStore
   backend/       NestJS services, one folder each:
-    orders-service/    orders, the order-status timer; writes order events into its outbox for Kafka
+    orders-service/    orders, the order-status timer; writes order events into its outbox for Kafka, applies the kitchen's steps
     auth-service/      login, logout, me; signs the JWT cookie
     menu-service/      menu, categories, dishes, discount; writes menu events into its outbox for Kafka
     realtime-gateway/  @Sse() from the events in Kafka, EventBus (in-memory, RxJS); no database
+    kitchen-service/   kitchen board API: a copy of the open orders, "advance" commands as kitchen events
 libs/
   backend/
     auth/        JwtAuthModule, guards, decorators: JWT verification for every backend service
@@ -25,9 +26,12 @@ apps/frontend ──/api/orders──► apps/backend/orders-service
 apps/frontend ──SSE /api/events──► apps/backend/realtime-gateway
 apps/frontend ──/api/auth────► apps/backend/auth-service
 apps/frontend ──/api/menu, /api/discount──► apps/backend/menu-service
+apps/frontend ──/api/kitchen──► apps/backend/kitchen-service
 apps/backend/orders-service ──POST /internal/order-pricing──► apps/backend/menu-service
 apps/backend/menu-service ──menu.outbox → OutboxRelay──► Kafka topic menu.events ──┐
 apps/backend/orders-service ──orders.outbox → OutboxRelay──► Kafka topic orders.events ─┴► apps/backend/realtime-gateway (KafkaEvents → EventBus → SSE)
+Kafka topic orders.events ──► apps/backend/kitchen-service (copy of the open orders)
+apps/backend/kitchen-service ──kitchen.outbox → OutboxRelay──► Kafka topic kitchen.events ──► apps/backend/orders-service (applies the step)
 apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-service ──► libs/backend/auth
 apps/frontend ──► libs/shared/api-types ◄── the backend services
 apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-service ──► libs/database ──Prisma Client──► PostgreSQL
@@ -40,12 +44,13 @@ apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-servic
 | `auth-service`     | `apps/backend/auth-service`     | —                              |
 | `menu-service`     | `apps/backend/menu-service`     | —                              |
 | `realtime-gateway` | `apps/backend/realtime-gateway` | —                              |
+| `kitchen-service`  | `apps/backend/kitchen-service`  | —                              |
 | `backend-outbox`   | `libs/backend/outbox`           | `@restaurant/backend-outbox`   |
 | `backend-auth`     | `libs/backend/auth`             | `@restaurant/backend-auth`     |
 | `shared-api-types` | `libs/shared/api-types`         | `@restaurant/shared-api-types` |
 | `database`         | `libs/database`                 | `@restaurant/database`         |
 
-`pnpm start` runs `nx serve frontend`. That task first starts `orders-service:serve`, `auth-service:serve`, `menu-service:serve` and `realtime-gateway:serve`; each builds its app (generating the Prisma Client) and runs `database:prisma-seed`. The seed depends on `prisma-roles` (the services' role passwords), which depends on `prisma-migrate-deploy`, which depends on `postgres-up` (`docker compose up -d --wait`, which also starts Kafka, creates its topics and starts kafka-ui). So one command starts PostgreSQL, applies migrations, seeds the database and only then starts the servers. Every database target that needs a running database (`prisma-migrate`, `prisma-migrate-deploy`, `prisma-reset`, `prisma-studio`) also depends on `postgres-up`.
+`pnpm start` runs `nx serve frontend`. That task first starts `orders-service:serve`, `auth-service:serve`, `menu-service:serve`, `realtime-gateway:serve` and `kitchen-service:serve`; each builds its app (generating the Prisma Client) and runs `database:prisma-seed`. The seed depends on `prisma-roles` (the services' role passwords), which depends on `prisma-migrate-deploy`, which depends on `postgres-up` (`docker compose up -d --wait`, which also starts Kafka, creates its topics and starts kafka-ui). So one command starts PostgreSQL, applies migrations, seeds the database and only then starts the servers. Every database target that needs a running database (`prisma-migrate`, `prisma-migrate-deploy`, `prisma-reset`, `prisma-studio`) also depends on `postgres-up`.
 
 ## Module boundaries
 
@@ -78,9 +83,10 @@ The frontend cannot import `@restaurant/database`: lint fails if it does. Prisma
 
 Stage B of [microservices.md](microservices.md#stage-b-kafka): menu and order events go to Kafka, each service through its own transactional outbox, and the realtime gateway reads them for SSE ([real-time events](#real-time-events-sse)).
 
-- **Writing.** menu-service changes a category or a dish and creates a `MenuOutboxEvent` with the same transaction client (`tx.menuOutboxEvent.create({ data: menuOutboxEvent(event) })`, `menu-events.ts`) inside the same `prisma.$transaction`, so the row in `menu.outbox` and the change are committed together or not at all. orders-service does the same with `OrderOutboxEvent` (`orders.outbox`, `orders-events.ts`) when it creates an order and on every status change, the admin's and the timer's.
+- **Writing.** menu-service changes a category or a dish and creates a `MenuOutboxEvent` with the same transaction client (`tx.menuOutboxEvent.create({ data: menuOutboxEvent(event) })`, `menu-events.ts`) inside the same `prisma.$transaction`, so the row in `menu.outbox` and the change are committed together or not at all. orders-service does the same with `OrderOutboxEvent` (`orders.outbox`, `orders-events.ts`) when it creates an order and on every status change, the admin's, the timer's and the kitchen's. kitchen-service writes `KitchenOutboxEvent` (`kitchen.outbox`, `kitchen-events.ts`) when an admin advances an order on the kitchen board.
 - **Relaying.** `OutboxRelay` runs in the service (`OutboxModule.forRoot({ schema, clientId, table })`, where `table` picks the service's outbox model, e.g. `(db) => db.menuOutboxEvent`; the relay works through the `OutboxTable` interface that every such model fits, with Prisma calls and no SQL except the advisory lock). Every second, in one transaction, it takes `pg_try_advisory_xact_lock` on the table name, reads up to 100 unsent rows in `id` order, sends them with an idempotent producer (`acks` all) and sets `sentAt`. The lock lets one replica relay at a time, so events leave in order; a full batch is followed by the next one right away. Sent rows are deleted after a day.
-- **Messages.** Topics `menu.events` and `orders.events` (3 partitions each, created by `kafka-init` in `docker-compose.yml`; broker auto-creation is off). The key is `menu` for every menu event (`MENU_EVENTS_KEY` in `menu-events.ts`: one partition keeps the order between a category and its dishes) and the order id for order events, so one key's events stay in one partition and in order; the value is the `ServerEvent` JSON; headers `eventId` (the outbox row id), `type`, `occurredAt`. Topic names are `KafkaTopic` in `libs/shared/api-types/src/lib/internal.ts`.
+- **Messages.** Topics `menu.events`, `orders.events` and `kitchen.events` (3 partitions each; the dead-letter topics 1 each; created by `kafka-init` in `docker-compose.yml`; broker auto-creation is off). The key is `menu` for every menu event (`MENU_EVENTS_KEY` in `menu-events.ts`: one partition keeps the order between a category and its dishes) and the order id for order events, so one key's events stay in one partition and in order; the value is the `ServerEvent` JSON; headers `eventId` (the outbox row id), `type`, `occurredAt`. Topic names are `KafkaTopic` in `libs/shared/api-types/src/lib/internal.ts`.
+- **Consuming.** Each service has its own consumer, written for its topic. The gateway (`KafkaEvents`): a group per replica, from the end of `SSE_TOPICS` (`menu.events`, `orders.events`), nothing committed, repeated `eventId`s dropped. kitchen-service (`OrderEventsConsumer`, `kitchen/order-events/`) reads `orders.events`, orders-service (`KitchenEventsConsumer`, `kitchen-events/`) reads `kitchen.events`: one group per service, so replicas split the partitions, messages handled one by one; it starts from the committed offset (the earliest for a new group) and commits a message only after the handler finished. A failing handler gets the same message again, uncommitted, after 1 s, 2 s, 4 s … up to 30 s, without limit: the partition waits out a database restart or failover instead of dead-lettering what it reads meanwhile (a warning on the first failure, a log line on recovery). Only a value that is not JSON is sent to `<service>.dlq` (`kitchen-service.dlq`, `orders-service.dlq`) and committed, so one bad message does not block its partition. If even the dead-letter send fails, nothing is committed and the consumer reconnects, so the message comes again. Handlers are idempotent: kitchen-service ignores an order event older than its copy (`orderUpdatedAt`), orders-service applies `kitchen.order.advanced { from, to }` only while the order is still in `from`.
 - **Guarantees.** At least once: a crash between the send and the commit sends the batch again, so consumers must deduplicate by `eventId` (the gateway does). While Kafka is down the service keeps working; the relay logs one warning per outage and sends the waiting rows when Kafka is back. Without `KAFKA_BROKERS` the relay does not start and rows wait in the table.
 - **Prod.** One Strimzi-managed KRaft node in the cluster (`deploy/k8s/11-kafka.yaml`, operator from `deploy/helm/strimzi-values.yaml`); the services reach it at `restaurant-kafka-bootstrap:9092`, plain text inside the cluster. The topics are `KafkaTopic` resources (the topic operator creates them), like `kafka-init` locally. One node means no replication: a restart of the broker pauses the relays, and they catch up afterwards.
 - **Client.** `@platformatic/kafka`: pure JavaScript, so the images keep `--no-optional` (its native CRC32 is optional, with a WASM fallback). It is ESM-only; the CommonJS bundles load it through `require()` of ES modules, which Node 22.12+ supports.
