@@ -1,0 +1,25 @@
+@let current = order();
+
+<header class="kitchen-card__header">
+  <h3 class="kitchen-card__title">Order {{ current.id }}</h3>
+  <span class="kitchen-card__meta">
+    {{ current.createdAt | date: 'shortTime' }} · {{ current.userName }}
+  </span>
+</header>
+
+<ul class="kitchen-card__items">
+  @for (item of current.items; track $index) {
+    <li>{{ item.quantity }} × {{ item.name }}</li>
+  }
+</ul>
+
+<div class="kitchen-card__actions">
+  <button
+    matButton="filled"
+    type="button"
+    [disabled]="isPending()"
+    (click)="advance.emit()"
+  >
+    {{ KITCHEN_ACTIONS[current.status] }}
+  </button>
+</div>

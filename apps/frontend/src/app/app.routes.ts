@@ -42,6 +42,12 @@ export const appRoutes: Route[] = [
         loadComponent: () =>
           import('./features/setup-menu/setup-menu').then((m) => m.SetupMenu),
       },
+      {
+        path: 'kitchen',
+        canMatch: [signedInGuard, roleGuard(UserRole.Admin)],
+        loadComponent: () =>
+          import('./features/kitchen/kitchen').then((m) => m.Kitchen),
+      },
       { path: '', pathMatch: 'full', redirectTo: 'menu' },
       { path: '**', redirectTo: 'menu' },
     ],

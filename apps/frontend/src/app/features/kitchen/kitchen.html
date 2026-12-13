@@ -1,0 +1,43 @@
+<h1 class="kitchen__title">Kitchen</h1>
+
+@switch (store.status()) {
+  @case (LoadStatus.Error) {
+    <div class="kitchen__message" role="alert">
+      <p>{{ store.error() }}</p>
+      <p>We'll keep trying to load the board automatically.</p>
+    </div>
+  }
+  @case (LoadStatus.Loaded) {
+    <div class="kitchen__board">
+      @for (column of columns(); track column.status) {
+        <section
+          class="kitchen__column"
+          [attr.aria-labelledby]="'kitchen-column-' + column.status"
+        >
+          <h2
+            class="kitchen__column-title"
+            [id]="'kitchen-column-' + column.status"
+          >
+            {{ column.title }}
+            <span class="kitchen__count">{{ column.orders.length }}</span>
+          </h2>
+          @for (order of column.orders; track order.id) {
+            <app-kitchen-card
+              [order]="order"
+              [isPending]="isPending(order)"
+              (advance)="advance(order)"
+            />
+          } @empty {
+            <p class="kitchen__empty">No orders</p>
+          }
+        </section>
+      }
+    </div>
+  }
+  @default {
+    <mat-progress-bar
+      mode="indeterminate"
+      aria-label="Loading the kitchen board"
+    />
+  }
+}
