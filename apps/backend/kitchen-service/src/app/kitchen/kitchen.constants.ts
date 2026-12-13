@@ -13,6 +13,7 @@ export const KITCHEN_ORDER_SELECT = {
   userName: true,
   items: true,
   createdAt: true,
+  orderUpdatedAt: true,
 } satisfies Prisma.KitchenOrderSelect;
 
 export type KitchenOrderRecord = Prisma.KitchenOrderGetPayload<{

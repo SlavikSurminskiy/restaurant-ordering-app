@@ -16,6 +16,7 @@ export interface KitchenOrder {
   userName: string;
   items: KitchenOrderItem[];
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface AdvanceKitchenOrderRequest {

@@ -47,6 +47,7 @@ describe(Navigation.name, () => {
       expect(Arrange.navItems(renderResult)).toEqual([
         'Menu',
         'Setup menu',
+        'Kitchen',
         'Orders',
         'Sign out',
       ]);

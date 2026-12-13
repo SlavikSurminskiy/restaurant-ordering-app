@@ -10,5 +10,6 @@ export function toKitchenOrder(record: KitchenOrderRecord): KitchenOrder {
     // A Json column: the handler writes it only as `{ name, quantity }[]`.
     items: record.items as unknown as KitchenOrderItem[],
     createdAt: record.createdAt.toISOString(),
+    updatedAt: record.orderUpdatedAt.toISOString(),
   };
 }
