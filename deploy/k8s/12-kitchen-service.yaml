@@ -55,7 +55,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: kitchen
-          image: ghcr.io/slaviksurminskiy/restaurant-kitchen-service:571c8d6
+          image: ghcr.io/slaviksurminskiy/restaurant-kitchen-service:41f84c0
           ports:
             - name: http
               containerPort: 3004
