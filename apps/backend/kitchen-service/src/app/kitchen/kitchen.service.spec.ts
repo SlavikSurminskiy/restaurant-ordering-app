@@ -29,6 +29,7 @@ describe(KitchenService.name, () => {
           userName: 'Customer',
           items: [{ name: 'Caesar', quantity: 2 }],
           createdAt: '2026-12-09T10:00:00.000Z',
+          updatedAt: '2026-12-09T10:01:00.000Z',
         },
       ]);
       expect(spies.prismaMock.kitchenOrder.findMany).toHaveBeenCalledWith({
@@ -142,6 +143,7 @@ const Arrange = {
       userName: 'Customer',
       items: [{ name: 'Caesar', quantity: 2 }],
       createdAt: new Date('2026-12-09T10:00:00.000Z'),
+      orderUpdatedAt: new Date('2026-12-09T10:01:00.000Z'),
     };
   },
 };
