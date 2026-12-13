@@ -84,11 +84,10 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod down    # add -v 
 
 `.env.example` is the committed template with local development defaults; `.env` is your git-ignored local copy. Notable variables:
 
-| Variable                    | Default | Meaning                                                    |
-| --------------------------- | ------- | ---------------------------------------------------------- |
-| `ORDER_DISCOUNT`            | `500`   | Fixed discount on every order, in cents (menu-service)     |
-| `ORDER_STATUS_STEP_SECONDS` | `20`    | How long an order stays in a status before the timer moves |
-| `JWT_TTL`                   | `28800` | Lifetime of the login token and cookie, in seconds (8 h)   |
+| Variable         | Default | Meaning                                                  |
+| ---------------- | ------- | -------------------------------------------------------- |
+| `ORDER_DISCOUNT` | `500`   | Fixed discount on every order, in cents (menu-service)   |
+| `JWT_TTL`        | `28800` | Lifetime of the login token and cookie, in seconds (8 h) |
 
 See [architecture.md](architecture.md#environment-variables) for how the files are used.
 

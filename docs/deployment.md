@@ -4,22 +4,22 @@ Steps 1–6 and 8 are in place: the app is deployed to OKE (Oracle Kubernetes En
 
 ## Constraints from the current code
 
-| Constraint                                                                                               | Consequence                                                                                                                                        |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/events` is a long-lived SSE stream                                                             | No platforms with short request timeouts or buffering rewrites (Vercel/Netlify rewrites). Every proxy on the path must not buffer `/api/events`.   |
-| `EventBus` is in memory (realtime-gateway), and order statuses advance on an in-process timer (backend)  | Exactly **one** replica of each until the bus is shared (see [step 8](#8-several-backend-replicas)). Scale-to-zero platforms also pause the timer. |
-| The frontend calls `/api` on its own origin (`proxy.conf.mjs` in development)                            | Serve frontend and API from one origin: Traefik routes `/` and `/api/*` by path, so no CORS and the `lax` auth cookie keeps working.               |
-| The auth cookie is `Secure` only when `NODE_ENV=production`                                              | Deployed environments set `NODE_ENV=production` and serve over HTTPS.                                                                              |
-| `prisma migrate deploy` and the seed need the Prisma CLI, `prisma.config.ts` and the migrations          | The runtime images (`dist/apps/backend/<service>`) do not have them; migrations run from a separate image as a release step.                       |
-| The seed creates demo users with known passwords, including an admin, and resets demo orders on each run | A public deployment must not run the development seed as is (see [open questions](#open-questions)).                                               |
+| Constraint                                                                                               | Consequence                                                                                                                                      |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/events` is a long-lived SSE stream                                                             | No platforms with short request timeouts or buffering rewrites (Vercel/Netlify rewrites). Every proxy on the path must not buffer `/api/events`. |
+| `EventBus` is in memory (realtime-gateway)                                                               | Exactly **one** replica until the bus is shared (see [step 8](#8-several-backend-replicas)).                                                     |
+| The frontend calls `/api` on its own origin (`proxy.conf.mjs` in development)                            | Serve frontend and API from one origin: Traefik routes `/` and `/api/*` by path, so no CORS and the `lax` auth cookie keeps working.             |
+| The auth cookie is `Secure` only when `NODE_ENV=production`                                              | Deployed environments set `NODE_ENV=production` and serve over HTTPS.                                                                            |
+| `prisma migrate deploy` and the seed need the Prisma CLI, `prisma.config.ts` and the migrations          | The runtime images (`dist/apps/backend/<service>`) do not have them; migrations run from a separate image as a release step.                     |
+| The seed creates demo users with known passwords, including an admin, and resets demo orders on each run | A public deployment must not run the development seed as is (see [open questions](#open-questions)).                                             |
 
 ## Platform options
 
-| Option                                   | Fits                                        | Limits                                                                                     |
-| ---------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Render or Koyeb (Docker) + Neon Postgres | Quickest public link                        | Free services sleep after inactivity: cold starts, dropped SSE, paused order-status timer. |
-| Google Cloud Run + Neon                  | Containers with SSE (timeouts up to 60 min) | Billing account required; `max-instances=1` because of the in-memory bus.                  |
-| **Oracle Cloud Always Free + OKE**       | Real managed Kubernetes, always on          | ARM (arm64) nodes only; A1 capacity per region can run out.                                |
+| Option                                   | Fits                                        | Limits                                                                    |
+| ---------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
+| Render or Koyeb (Docker) + Neon Postgres | Quickest public link                        | Free services sleep after inactivity: cold starts, dropped SSE.           |
+| Google Cloud Run + Neon                  | Containers with SSE (timeouts up to 60 min) | Billing account required; `max-instances=1` because of the in-memory bus. |
+| **Oracle Cloud Always Free + OKE**       | Real managed Kubernetes, always on          | ARM (arm64) nodes only; A1 capacity per region can run out.               |
 
 **Chosen path:** container images → CI to GHCR → OKE created with Terraform → plain manifests applied one by one → HTTPS with Traefik and cert-manager → deploys by Argo CD from git → OpenTelemetry, with Postgres inside the cluster. The main goal is hands-on practice, so there is no managed database and no Kustomize or Helm chart of our own: each file is applied and checked before the next.
 
@@ -70,17 +70,18 @@ terraform apply
 
 `deploy/k8s/`, plain YAML applied in file order with `kubectl apply -f <file>`. Each file starts with a comment that lists its names and how they link to the other files.
 
-| File                       | Resources                                                                                                                                                                                                                                |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `01-namespace.yaml`        | `Namespace` `restaurant`                                                                                                                                                                                                                 |
-| `02-postgres.yaml`         | headless `Service` `db` + `StatefulSet` `pg-server` (Postgres 18) with a 50 GB PVC on the default `oci-bv` storage class                                                                                                                 |
-| `03-migrate-job.yaml`      | `Job` with the migrate image (`prisma migrate deploy`, then the passwords of the services' database roles from `db-roles`); no seed                                                                                                      |
-| `04-orders-service.yaml`   | `ConfigMap` `orders-service-config`, `Deployment` `orders-service` (`replicas: 2`, `RollingUpdate`, spread over the nodes; the status timer in both is safe), `Service`                                                                  |
-| `05-frontend.yaml`         | `Deployment` + `Service` `frontend` (nginx; static files only)                                                                                                                                                                           |
-| `08-auth-service.yaml`     | `ConfigMap` `auth-service-config`, `Deployment` `auth-service` (`replicas: 1`, `RollingUpdate`, probes on `/api/health`), `Service`; `JWT_SECRET` from the Secret `backend`                                                              |
-| `09-menu-service.yaml`     | `ConfigMap` `menu-service-config` (`ORDER_DISCOUNT`, `KAFKA_BROKERS`), `Deployment` `menu-service` (`replicas: 1`), `Service`; orders-service reaches it through `MENU_SERVICE_URL`                                                      |
-| `10-realtime-gateway.yaml` | `Deployment` `realtime-gateway` (`replicas: 2`, `RollingUpdate`, spread over the nodes; each pod reads every event from Kafka), `Service`                                                                                                |
-| `11-kafka.yaml`            | Strimzi `KafkaNodePool` `node` (one KRaft controller + broker, 512 MB heap, 50 GB PVC), `Kafka` `restaurant` (plain listener 9092, topic operator), `KafkaTopic`s `menu.events` and `orders.events`; needs the Strimzi operator (step 6) |
+| File                       | Resources                                                                                                                                                                                                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `01-namespace.yaml`        | `Namespace` `restaurant`                                                                                                                                                                                                                                                                                                       |
+| `02-postgres.yaml`         | headless `Service` `db` + `StatefulSet` `pg-server` (Postgres 18) with a 50 GB PVC on the default `oci-bv` storage class                                                                                                                                                                                                       |
+| `03-migrate-job.yaml`      | `Job` with the migrate image (`prisma migrate deploy`, then the passwords of the services' database roles from `db-roles`); no seed                                                                                                                                                                                            |
+| `04-orders-service.yaml`   | `ConfigMap` `orders-service-config`, `Deployment` `orders-service` (`replicas: 2`, `RollingUpdate`, spread over the nodes; both read `kitchen.events` in one consumer group), `Service`                                                                                                                                        |
+| `05-frontend.yaml`         | `Deployment` + `Service` `frontend` (nginx; static files only)                                                                                                                                                                                                                                                                 |
+| `08-auth-service.yaml`     | `ConfigMap` `auth-service-config`, `Deployment` `auth-service` (`replicas: 1`, `RollingUpdate`, probes on `/api/health`), `Service`; `JWT_SECRET` from the Secret `backend`                                                                                                                                                    |
+| `09-menu-service.yaml`     | `ConfigMap` `menu-service-config` (`ORDER_DISCOUNT`, `KAFKA_BROKERS`), `Deployment` `menu-service` (`replicas: 1`), `Service`; orders-service reaches it through `MENU_SERVICE_URL`                                                                                                                                            |
+| `10-realtime-gateway.yaml` | `Deployment` `realtime-gateway` (`replicas: 2`, `RollingUpdate`, spread over the nodes; each pod reads every event from Kafka), `Service`                                                                                                                                                                                      |
+| `11-kafka.yaml`            | Strimzi `KafkaNodePool` `node` (one KRaft controller + broker, 512 MB heap, 50 GB PVC), `Kafka` `restaurant` (plain listener 9092, topic operator), `KafkaTopic`s `menu.events`, `orders.events`, `kitchen.events` and the dead-letter topics `kitchen-service.dlq`, `orders-service.dlq`; needs the Strimzi operator (step 6) |
+| `12-kitchen-service.yaml`  | `ConfigMap` `kitchen-service-config` (`KAFKA_BROKERS`), `Deployment` `kitchen-service` (`replicas: 1`), `Service`; the kitchen board API for admins, its copy of the open orders from `orders.events`                                                                                                                          |
 
 Secrets are not in the repository. Create them after the namespace and before `02-postgres.yaml`:
 
@@ -107,9 +108,9 @@ kubectl -n restaurant patch secret db-roles --type merge \
   -p "{\"stringData\":{\"kitchen-service\":\"$(openssl rand -hex 24)\"}}"
 ```
 
-A new release by hand: change the image tags in `03`–`05` and `08`–`10`, delete the finished `Job` (its template can't be changed) and apply `03`, then `05`, `08`, `09`, `10`, `07` and `04`. With Argo CD ([step 6](#6-gitops-argo-cd)) this happens on its own after every merge to `main`.
+A new release by hand: change the image tags in `03`–`05`, `08`–`10` and `12`, delete the finished `Job` (its template can't be changed) and apply `03`, then `05`, `08`, `09`, `10`, `12`, `07` and `04`. With Argo CD ([step 6](#6-gitops-argo-cd)) this happens on its own after every merge to `main`.
 
-Check: `kubectl -n restaurant get pods` shows `pg-server-0`, `orders-service-…`, `frontend-…`, `auth-service-…`, `menu-service-…` and `realtime-gateway-…` as `Running` and the migrate pod as `Completed`; `kubectl -n restaurant port-forward svc/frontend 8080:80` opens the app on http://localhost:8080.
+Check: `kubectl -n restaurant get pods` shows `pg-server-0`, `orders-service-…`, `frontend-…`, `auth-service-…`, `menu-service-…`, `realtime-gateway-…` and `kitchen-service-…` as `Running` and the migrate pod as `Completed`; `kubectl -n restaurant port-forward svc/frontend 8080:80` opens the app on http://localhost:8080.
 
 ### 5. HTTPS: Traefik and cert-manager
 
@@ -118,7 +119,7 @@ Both are installed with Helm from their OCI registries (no `helm repo add`); the
 - **Traefik** (`traefik-values.yaml`) is the ingress controller. Its `LoadBalancer` Service becomes an OCI load balancer in the `restaurant-lb` subnet; annotations keep it in Always Free (flexible, 10 Mbps) and stop OKE from editing the security list that Terraform owns. TLS ends in Traefik, and port 80 redirects to HTTPS with the lowest router priority, so the ACME challenge route still wins there.
 - **cert-manager** (`cert-manager-values.yaml`, CRDs installed with the chart) gets certificates from Let's Encrypt with the HTTP-01 challenge and renews them.
 - `06-cluster-issuer.yaml`: `ClusterIssuer`s `letsencrypt-staging` (for debugging, high rate limits) and `letsencrypt-prod`.
-- `07-ingress.yaml`: host `92-5-5-205.sslip.io` (sslip.io resolves it to the load balancer's IP, so no domain is needed) → `/api/auth` to `auth-service`, `/api/menu` and `/api/discount` to `menu-service`, `/api/events` to `realtime-gateway`, everything else to `frontend`, only on the HTTPS entrypoint; cert-manager puts the certificate into the `restaurant-tls` Secret. A new load balancer gets a new IP, and then the host must change.
+- `07-ingress.yaml`: host `92-5-5-205.sslip.io` (sslip.io resolves it to the load balancer's IP, so no domain is needed) → `/api/auth` to `auth-service`, `/api/menu` and `/api/discount` to `menu-service`, `/api/events` to `realtime-gateway`, `/api/orders` to `orders-service`, `/api/kitchen` to `kitchen-service`, everything else to `frontend`, only on the HTTPS entrypoint; cert-manager puts the certificate into the `restaurant-tls` Secret. A new load balancer gets a new IP, and then the host must change.
 
 Order: Traefik → read the IP with `kubectl -n traefik get svc traefik` → cert-manager → `06` → `07`.
 
@@ -160,7 +161,7 @@ Check: `kubectl -n argocd get applications` shows `restaurant` as `Synced` and `
 
 ### 8. Several backend replicas
 
-Done with Kafka (stage B of [microservices.md](microservices.md)): the gateway reads every event from Kafka in each pod, and the order-status timer is safe in two pods (a status changes only from the one it had). `realtime-gateway` and `orders-service` run two pods with `RollingUpdate`, spread over the nodes with `topologySpreadConstraints` (`ScheduleAnyway`, so a full node does not block a pod). Still open: a `PodDisruptionBudget`, an HPA, and more replicas of the other services, which the nodes have no room for.
+Done with Kafka (stage B of [microservices.md](microservices.md)): the gateway reads every event from Kafka in each pod, and orders-service's two pods share the partitions of `kitchen.events` in one consumer group. `realtime-gateway` and `orders-service` run two pods with `RollingUpdate`, spread over the nodes with `topologySpreadConstraints` (`ScheduleAnyway`, so a full node does not block a pod). Still open: a `PodDisruptionBudget`, an HPA, and more replicas of the other services, which the nodes have no room for.
 
 ## Open questions
 
