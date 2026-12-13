@@ -15,7 +15,7 @@ describe(KitchenCard.name, () => {
     const text = renderResult.container.textContent;
 
     expect(
-      renderResult.getByRole('heading', { name: 'Order o-123456' }),
+      renderResult.getByRole('heading', { name: 'Order o-1234567-abcd' }),
     ).toBeTruthy();
     expect(text).toContain('Customer');
     expect(text).toContain('2 × Chicken Caesar');
