@@ -50,7 +50,7 @@ apps/backend/orders-service, apps/backend/auth-service, apps/backend/menu-servic
 | `shared-api-types` | `libs/shared/api-types`         | `@restaurant/shared-api-types` |
 | `database`         | `libs/database`                 | `@restaurant/database`         |
 
-`pnpm start` runs `nx serve frontend`. That task first starts `orders-service:serve`, `auth-service:serve`, `menu-service:serve`, `realtime-gateway:serve` and `kitchen-service:serve`; each builds its app (generating the Prisma Client) and runs `database:prisma-seed`. The seed depends on `prisma-roles` (the services' role passwords), which depends on `prisma-migrate-deploy`, which depends on `postgres-up` (`docker compose up -d --wait`, which also starts Kafka, creates its topics and starts kafka-ui). So one command starts PostgreSQL, applies migrations, seeds the database and only then starts the servers. Every database target that needs a running database (`prisma-migrate`, `prisma-migrate-deploy`, `prisma-reset`, `prisma-studio`) also depends on `postgres-up`.
+`pnpm start` runs `nx serve frontend`. That task first starts `orders-service:serve`, `auth-service:serve`, `menu-service:serve`, `realtime-gateway:serve` and `kitchen-service:serve`; each builds its app (generating the Prisma Client) and runs `database:prisma-seed`. The seed depends on `prisma-roles` (the services' role passwords), which depends on `prisma-migrate-deploy`, which depends on `postgres-up` (`docker compose up -d --wait`, which also starts Kafka, creates its topics and starts kafka-ui). So one command starts PostgreSQL, applies migrations, seeds the database and only then starts the servers; the price is that Docker is required even for frontend work. Every database target that needs a running database (`prisma-migrate`, `prisma-migrate-deploy`, `prisma-reset`, `prisma-studio`) also depends on `postgres-up`.
 
 ## Module boundaries
 
@@ -63,6 +63,14 @@ Project tags are enforced by the `@nx/enforce-module-boundaries` rule in `eslint
 | `scope:shared`   | `shared-api-types`    | `scope:shared`                   |
 
 The frontend cannot import `@restaurant/database`: lint fails if it does. Prisma models never go into `libs/shared/api-types`, so the frontend depends only on the API contract, not on the database schema.
+
+## Frontend
+
+The layers and thin stores are [ADR-0009](adr/0009-thin-stores-logic-in-services.md); the menu's virtual scroll is [ADR-0010](adr/0010-fixed-height-virtual-scroll-for-the-menu.md).
+
+- **Pure presentational components.** Cards and dialogs take inputs and emit outputs; pages handle the events. This also keeps per-dish UI state (chosen quantities) out of cards that the virtual list reuses.
+- **Cart in `localStorage`** (`withStorageSync`), so it survives reloads and a guest can sign in without losing it.
+- **One shared event stream, split in layers.** `SseDataAccessService` owns a single lazy `EventSource` with backoff; `LiveResourceFactoryService` implements the snapshot protocol ([ADR-0004](adr/0004-snapshot-plus-buffered-events.md)) once; the menu, orders and kitchen domains pick their own events. More files between the socket and the screen, in exchange for one tested implementation of the protocol.
 
 ## Real-time events (SSE)
 

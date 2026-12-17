@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Restaurant ordering app: Nx 24 monorepo, Angular 22 frontend, NestJS 11 backend services, PostgreSQL 18 via Prisma 7, pnpm 11. Human-facing docs: `README.md` (overview, how to run), `docs/development.md` (commands, config, troubleshooting), `docs/architecture.md` (conventions), `docs/decisions.md` (decisions and trade-offs), `docs/production-readiness.md` (simplifications, roadmap), `docs/deployment.md` (deployment plan: containers, Kubernetes, OpenTelemetry), `docs/microservices.md` (plan: service split, then Kafka). Keep them in sync with changes.
+Restaurant ordering app: Nx 24 monorepo, Angular 22 frontend, NestJS 11 backend services, PostgreSQL 18 via Prisma 7, pnpm 11. Human-facing docs: `README.md` (overview, how to run), `docs/development.md` (commands, config, troubleshooting), `docs/architecture.md` (conventions), `docs/adr/` (decisions and trade-offs, one ADR per file), `docs/production-readiness.md` (simplifications, roadmap), `docs/deployment.md` (deployment plan: containers, Kubernetes, OpenTelemetry), `docs/microservices.md` (plan: service split, then Kafka). Keep them in sync with changes.
 
 ## Commands
 
@@ -77,4 +77,4 @@ The five default roles, each label named as the role (`needs-triage`, `needs-inf
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` at the root, new decisions as ADRs in `docs/adr/`; older decisions stay in `docs/decisions.md`. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` at the root, decisions as ADRs in `docs/adr/`. See `docs/agents/domain.md`.
