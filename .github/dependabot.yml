@@ -1,0 +1,10 @@
+# Weekly pull requests that bump the GitHub Actions used in .github/workflows to their latest
+# versions. npm dependencies are not covered: they are updated by hand (single-version policy).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build(ci)

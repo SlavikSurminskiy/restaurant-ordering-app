@@ -1,0 +1,47 @@
+name: Deploy
+
+# Stage 3 of pipeline.yml, main only: writes the new tag into the image lines of the built images
+# in deploy/k8s and pushes that commit. Argo CD in the cluster picks it up and rolls the release
+# out (docs/deployment.md, step 6); the other images keep their tags, so only the changed
+# Deployments restart. A push made with GITHUB_TOKEN starts no workflow, so this commit does not
+# start the pipeline again.
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: The built images, a JSON array of { name, dockerfile } from check.yml.
+        required: true
+        type: string
+
+env:
+  REGISTRY: ghcr.io/slaviksurminskiy
+  # Same as in images.yml: the commit the images were built from.
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # The branch's current state, not github.sha: main may have moved on since.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set image tags
+        env:
+          IMAGES: ${{ inputs.images }}
+        run: |
+          # restaurant-menu-service|restaurant-frontend|...
+          names=$(jq -r 'map(.name) | join("|")' <<< "$IMAGES")
+          sed -i -E "s#(image: $REGISTRY/($names)):.*#\1:${SOURCE_SHA::7}#" deploy/k8s/*.yaml
+          git diff
+
+      - name: Commit and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add deploy/k8s
+          # Nothing to do when the tags are already there (a re-run).
+          git diff --cached --quiet && exit 0
+          git commit -m "build(deploy): images ${SOURCE_SHA::7}"
+          git push

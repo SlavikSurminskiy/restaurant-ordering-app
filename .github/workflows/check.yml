@@ -1,0 +1,59 @@
+name: Check
+
+# Stage 1 of pipeline.yml: format, lint, test and build of the Nx projects affected since the base
+# commit, and the list of images to build from the same base.
+on:
+  workflow_call:
+    outputs:
+      images:
+        description: The images to build, a JSON array of { name, dockerfile } (tools/scripts/affected-images.mjs).
+        value: ${{ jobs.check.outputs.images }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # nx affected compares against the base commit, so it needs the history.
+          fetch-depth: 0
+          filter: tree:0
+
+      # pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # postinstall generates the Prisma Client with a mock DATABASE_URL; no .env or database needed.
+      - run: pnpm install --frozen-lockfile
+
+      # Base on main: the commit of the last successful pipeline run, so the changes of a failed or
+      # cancelled run are checked and built again by the next one. In a PR: where it branched off
+      # main. Named explicitly because this workflow runs inside pipeline.yml.
+      - uses: nrwl/nx-set-shas@v5
+        with:
+          workflow-id: pipeline.yml
+
+      - run: pnpm nx format:check
+      - run: pnpm nx affected -t lint test build
+
+      # The images of the affected projects. Every image on the "Run workflow" button and when a
+      # file that every image uses but Nx assigns to no project (or only partly sees) changed.
+      - id: images
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+            git diff --name-only "$NX_BASE" "$NX_HEAD" |
+              grep -qxE '\.github/workflows/(pipeline|check|images|deploy)\.yml|tools/scripts/.*|package\.json|pnpm-workspace\.yaml|\.dockerignore'; then
+            projects=all
+          else
+            projects=$(pnpm -s nx show projects --affected --json)
+          fi
+          echo "Affected projects: $projects"
+          images=$(node tools/scripts/affected-images.mjs "$projects")
+          echo "Images to build: $images"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
