@@ -70,7 +70,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: orders
-          image: ghcr.io/slaviksurminskiy/restaurant-orders-service:c48a41b
+          image: ghcr.io/slaviksurminskiy/restaurant-orders-service:0fae52a
           ports:
             - name: http
               containerPort: 3000

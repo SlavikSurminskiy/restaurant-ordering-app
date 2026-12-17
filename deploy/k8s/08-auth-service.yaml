@@ -52,7 +52,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: auth
-          image: ghcr.io/slaviksurminskiy/restaurant-auth-service:c48a41b
+          image: ghcr.io/slaviksurminskiy/restaurant-auth-service:0fae52a
           ports:
             - name: http
               containerPort: 3001
