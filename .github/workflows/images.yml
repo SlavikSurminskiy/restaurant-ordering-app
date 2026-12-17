@@ -1,9 +1,10 @@
 name: Images
 
-# Builds the orders-service, auth-service, menu-service, kitchen-service, realtime-gateway, frontend
-# and migrate images for arm64 (the Oracle Cloud Ampere A1 nodes) and pushes them to GHCR, tagged
-# with the short commit SHA (plus `main` on the main branch). On main it then commits the new tag
-# into deploy/k8s, which Argo CD deploys.
+# Builds the images whose Nx project changed (orders-service, auth-service, menu-service,
+# kitchen-service, realtime-gateway, frontend, and migrate from `database`) for arm64 (the Oracle
+# Cloud Ampere A1 nodes) and pushes them to GHCR, tagged with the short commit SHA (plus `main` on
+# the main branch). On main it then commits the new tags of those images into deploy/k8s, which
+# Argo CD deploys, so only their Deployments restart. The other images keep their tags.
 on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'deploy/**']
@@ -28,27 +29,63 @@ env:
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
+  # Lists the images to build: those of the Nx projects affected since the base commit
+  # (tools/scripts/affected-images.mjs). Every image on the "Run workflow" button and when a file
+  # that every image uses but Nx assigns to no project changed (the list in the grep below).
+  affected:
+    runs-on: ubuntu-latest
+    permissions:
+      # nx-set-shas reads the previous runs of this workflow.
+      actions: read
+      contents: read
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          # nx affected compares against the base commit, so it needs the history.
+          fetch-depth: 0
+          filter: tree:0
+
+      # pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Base on main: the commit of the last successful run of this workflow, so the changes of a
+      # failed or cancelled run are built again by the next one. In a PR: where it branched off main.
+      - uses: nrwl/nx-set-shas@v5
+
+      - id: images
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+            git diff --name-only "$NX_BASE" "$NX_HEAD" |
+              grep -qxE '\.github/workflows/images\.yml|tools/scripts/.*|package\.json|pnpm-workspace\.yaml|\.dockerignore'; then
+            projects=all
+          else
+            projects=$(pnpm -s nx show projects --affected --json)
+          fi
+          echo "Affected projects: $projects"
+          images=$(node tools/scripts/affected-images.mjs "$projects")
+          echo "Images to build: $images"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
   build:
     name: build ${{ matrix.image.name }}
+    needs: affected
+    # A matrix may not be empty.
+    if: needs.affected.outputs.images != '[]'
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - name: restaurant-orders-service
-            dockerfile: apps/backend/orders-service/Dockerfile
-          - name: restaurant-auth-service
-            dockerfile: apps/backend/auth-service/Dockerfile
-          - name: restaurant-menu-service
-            dockerfile: apps/backend/menu-service/Dockerfile
-          - name: restaurant-kitchen-service
-            dockerfile: apps/backend/kitchen-service/Dockerfile
-          - name: restaurant-realtime-gateway
-            dockerfile: apps/backend/realtime-gateway/Dockerfile
-          - name: restaurant-frontend
-            dockerfile: apps/frontend/Dockerfile
-          - name: restaurant-migrate
-            dockerfile: libs/database/Dockerfile
+        image: ${{ fromJSON(needs.affected.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -76,12 +113,15 @@ jobs:
             ${{ env.REGISTRY }}/${{ matrix.image.name }}:${{ steps.tag.outputs.short-sha }}
             ${{ github.ref == 'refs/heads/main' && format('{0}/{1}:main', env.REGISTRY, matrix.image.name) || '' }}
           cache-from: type=gha,scope=${{ matrix.image.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
+          # Only main writes the layer cache; PRs read main's. A PR's cache entries are visible only
+          # to that PR's ref, and with every image they filled the repository's 10 GB cache limit.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.image.name) || '' }}
 
   # Runs the pushed migrate image against an empty Postgres: checks that Prisma finds a working
-  # schema engine on arm64.
+  # schema engine on arm64. Only when the migrate image was built.
   smoke-migrate:
-    needs: build
+    needs: [affected, build]
+    if: contains(fromJSON(needs.affected.outputs.images).*.name, 'restaurant-migrate')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
@@ -112,12 +152,17 @@ jobs:
             exit 1
           fi
 
-  # Main only: writes the new tag into the image lines of deploy/k8s and pushes that commit. Argo CD
-  # in the cluster picks it up and rolls the release out (docs/deployment.md, step 6). The commit
-  # touches only deploy/, so it does not start this workflow again (paths-ignore above).
+  # Main only: writes the new tag into the image lines of the built images in deploy/k8s and pushes
+  # that commit. Argo CD in the cluster picks it up and rolls the release out (docs/deployment.md,
+  # step 6). The commit touches only deploy/, so it does not start this workflow again
+  # (paths-ignore above). Runs when every image was built, and the migrate smoke test passed or
+  # was not needed.
   deploy:
-    needs: smoke-migrate
-    if: github.ref == 'refs/heads/main'
+    needs: [affected, build, smoke-migrate]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.build.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.smoke-migrate.result)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -128,8 +173,12 @@ jobs:
           ref: main
 
       - name: Set image tags
+        env:
+          IMAGES: ${{ needs.affected.outputs.images }}
         run: |
-          sed -i -E "s#(image: $REGISTRY/restaurant-(orders-service|auth-service|menu-service|kitchen-service|realtime-gateway|frontend|migrate)):.*#\1:${SOURCE_SHA::7}#" deploy/k8s/*.yaml
+          # restaurant-menu-service|restaurant-frontend|...
+          names=$(jq -r 'map(.name) | join("|")' <<< "$IMAGES")
+          sed -i -E "s#(image: $REGISTRY/($names)):.*#\1:${SOURCE_SHA::7}#" deploy/k8s/*.yaml
           git diff
 
       - name: Commit and push

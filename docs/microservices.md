@@ -98,21 +98,14 @@ Stage B:
 8. `kitchen-service` takes over from the status timer. In three PRs: **8a** kitchen-service (API, its copy of the orders, outbox, dead-letter topics) and the `kitchen.events` consumer in orders-service, each service with its own consumer, while the timer still runs and kitchen-service is not deployed (**done**, #39); **8b** the kitchen-service Deployment and Ingress path, the timer removed, the seed writes order events for its demo orders (**done**, #40); **8c** the kitchen board in the frontend (**this one**).
 9. Optional: menu projection in `orders-service`.
 
-## Later: build and deploy only what changed
+## Build and deploy only what changed
 
-Postponed until every service in this plan is cut out; then the set of images is stable.
+**Done** once every service was cut out and the set of images was stable. Before, every merge to `main` that touched code built all images (a static matrix in `images.yml`) and the `deploy` job wrote the new commit tag into every `image:` line. Argo CD compares only manifest text, not image contents, so it saw every Deployment changed and restarted all pods: a change in one service restarted the others (after #27, while orders-service still ran with `strategy: Recreate`, menu-service got a connect timeout to `backend:3000`).
 
-**Today** every merge to `main` that touches code builds all images (a static matrix in `images.yml`; the layer cache makes unchanged ones fast, but they are still built and pushed), and the `deploy` job writes the new commit tag into every `image:` line. Argo CD compares only manifest text, not image contents, so it sees every Deployment changed and restarts all pods. Consequences:
+Now a first job lists the affected Nx projects (base: the last successful run on `main`, from `nrwl/nx-set-shas`), the matrix holds only their images, and `deploy` rewrites only their tags; Argo CD restarts only those Deployments. Details: [deployment.md](deployment.md#which-images-are-built).
 
-- A change in one service restarts the others. orders-service and the gateway ran with `strategy: Recreate` until PR 7b, so each merge gave them a few seconds without a pod (seen after #27: menu-service got a connect timeout to `backend:3000` during that window); now both run two pods with `RollingUpdate`.
-- The tag says which commit built the image, not when the service last changed.
-
-**Plan:**
-
-- A first job lists the affected projects with `nx show projects --affected`, with the base from `nrwl/nx-set-shas`: the last **successful** run on `main`, so a failed build is retried by the next merge. The build matrix is made from that list; the `migrate` image follows `libs/database`.
-- The `deploy` job rewrites only the tags of the images it built; Argo CD then restarts only those Deployments.
-- Nx's project graph decides what is affected: a change in `libs/shared/api-types` rebuilds the backend services and the frontend, one in `libs/backend/auth` only the backend services.
-- Alternative: tag images by content (the Nx task hash or the image digest) instead of the commit, so a rebuilt but unchanged image keeps its tag. More robust, but the tag no longer points to a commit.
+- Images stay tagged with the commit that built them, so a tag now also says when its image was last rebuilt (a lockfile change still rebuilds them all). Tagging by content (the Nx task hash or the image digest) would keep the tag of a rebuilt but unchanged image, but the tag would no longer point to a commit.
+- Still open: old image versions in GHCR (about 55 per service) and the package of the old monolith, `restaurant-backend`.
 
 ## Resources
 

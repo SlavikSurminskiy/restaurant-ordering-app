@@ -39,9 +39,17 @@ Steps 1–6 and 8 are in place: the app is deployed to OKE (Oracle Kubernetes En
 `.github/workflows/images.yml`:
 
 - Runs on pull requests, on pushes to `main` and manually (`workflow_dispatch`); changes only to docs, Markdown or `deploy/` don't trigger it.
-- Builds the six images for `linux/arm64` only (Oracle A1 is ARM) on an ARM runner (`ubuntu-24.04-arm`, free for public repositories), so nothing runs under QEMU. They don't run on amd64 nodes; adding `linux/amd64` later means QEMU with `FROM --platform=$BUILDPLATFORM` for the build stages, or a build per platform joined into one multi-arch tag.
-- Pushes to `ghcr.io/slaviksurminskiy/restaurant-{orders-service,auth-service,menu-service,realtime-gateway,frontend,migrate}` with the built-in `GITHUB_TOKEN`, tagged with the short SHA of the commit (for a PR, its last commit, not GitHub's merge commit), plus `main` on the main branch. The packages are public, so the cluster pulls them without credentials. GHCR creates a new package as private on its first push: make it public in the package settings before a manifest uses it, or the pods get `ImagePullBackOff`.
-- A smoke test runs the migrate image against an empty Postgres.
+- Builds only the images whose Nx project changed since the base commit (see [below](#which-images-are-built)), for `linux/arm64` only (Oracle A1 is ARM) on an ARM runner (`ubuntu-24.04-arm`, free for public repositories), so nothing runs under QEMU. They don't run on amd64 nodes; adding `linux/amd64` later means QEMU with `FROM --platform=$BUILDPLATFORM` for the build stages, or a build per platform joined into one multi-arch tag.
+- Pushes to `ghcr.io/slaviksurminskiy/restaurant-{orders-service,auth-service,menu-service,kitchen-service,realtime-gateway,frontend,migrate}` with the built-in `GITHUB_TOKEN`, tagged with the short SHA of the commit (for a PR, its last commit, not GitHub's merge commit), plus `main` on the main branch. The packages are public, so the cluster pulls them without credentials. GHCR creates a new package as private on its first push: make it public in the package settings before a manifest uses it, or the pods get `ImagePullBackOff`.
+- A smoke test runs the migrate image against an empty Postgres, when that image was built.
+- The BuildKit layer cache (`type=gha`, one scope per image) is written only on `main`; PRs read main's. A PR's cache entries are visible only to that PR, and when every PR wrote them for every image they filled the repository's 10 GB Actions cache.
+
+#### Which images are built
+
+- The first job, `affected`, gets the base commit from `nrwl/nx-set-shas`: on `main` the commit of the last **successful** run of `images.yml`, so the changes of a failed or cancelled run are built again by the next one; in a PR, where it branched off `main`. It then runs `nx show projects --affected`, and `tools/scripts/affected-images.mjs` turns the projects into the build matrix: each service and `frontend` into its image, `database` into `migrate`. A project's `Dockerfile` lies in its folder, so a change to it counts.
+- Nx's project graph decides: a change in `libs/backend/outbox` rebuilds orders-service, menu-service and kitchen-service; `libs/shared/api-types` every image (`database` imports it in the seed, so `migrate` too, which is harmless: the migrate hook runs on every sync anyway); a change to `pnpm-lock.yaml` every image (Nx's default `projectsAffectedByDependencyUpdates: all`).
+- Every image is built on the "Run workflow" button and when a file changes that the images use but Nx assigns to no project, or only partly sees: `images.yml`, `tools/scripts/` (`affected-images.mjs`, `strip-workspace-deps.mjs`), the root `package.json` (Nx ignores e.g. `packageManager`, the pnpm version in every image), `pnpm-workspace.yaml` and `.dockerignore`.
+- A new image needs a line in `affected-images.mjs`.
 - Manifests reference images by SHA tag, never `latest`. Every environment deploys the same image; environments differ only in configuration and secrets.
 
 ### 3. OKE cluster with Terraform
@@ -129,8 +137,8 @@ Check: `kubectl -n restaurant get certificate` shows `READY True`; `curl -I http
 
 **Argo CD** in the cluster keeps it equal to `deploy/k8s` on `main`; a deploy is a commit, and a rollback is `git revert` of that commit.
 
-1. A merge to `main` → `images.yml` builds the images tagged with the short SHA and runs the migrate smoke test.
-2. Its `deploy` job replaces the tag in the `image:` lines of `deploy/k8s` with `sed` and pushes `build(deploy): images <sha>` to `main` as `github-actions[bot]`. The commit touches only `deploy/`, so `images.yml` does not run again.
+1. A merge to `main` → `images.yml` builds the changed images tagged with the short SHA and runs the migrate smoke test if `migrate` is among them.
+2. Its `deploy` job replaces the tag in the `image:` lines of the built images in `deploy/k8s` with `sed` (the other images keep their tags, so Argo CD restarts only the changed Deployments) and pushes `build(deploy): images <sha>` to `main` as `github-actions[bot]`. The commit touches only `deploy/`, so `images.yml` does not run again.
 3. Argo CD polls the repository every 3 minutes, sees the new tags and syncs in waves: everything else (wave 0) → the migrate `Job` as a `Sync` hook, recreated on every sync (wave 1) → `frontend` and the services (wave 2) → the Ingress (wave 3), so a path switches to a new service only after its pods are ready → Kafka (wave 4, last, so a broker that is slow to start never holds back the services). A failed migration stops the sync, and the old pods keep running.
 
 | File                               | Purpose                                                                                                                       |
@@ -169,5 +177,4 @@ Done with Kafka (stage B of [microservices.md](microservices.md)): the gateway r
 - **Secrets in git:** Sealed Secrets or SOPS instead of `kubectl create secret` by hand.
 - **Backups:** a `CronJob` with `pg_dump` to Object Storage (free S3-compatible storage), or the CloudNativePG operator instead of the plain `StatefulSet`.
 - **Terraform state:** local now; an OCI Object Storage bucket as a remote backend if more than one machine runs Terraform.
-- **Selective builds and deploys:** every merge rebuilds all images and restarts every pod; building and rolling out only the changed services is planned after the service split ([microservices.md](microservices.md#later-build-and-deploy-only-what-changed)).
 - **Telemetry backend:** Grafana Cloud (nothing to run) or self-hosted LGTM (more practice, more memory).
