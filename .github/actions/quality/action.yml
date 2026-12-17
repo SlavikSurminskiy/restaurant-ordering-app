@@ -1,0 +1,12 @@
+name: Quality checks
+description: >-
+  Formatting of the whole repository, then lint, unit tests and build of the Nx projects affected
+  between NX_BASE and NX_HEAD. Needs the workspace from check.yml: checkout with history,
+  dependencies installed, NX_BASE/NX_HEAD from nx-set-shas.
+runs:
+  using: composite
+  steps:
+    - run: pnpm nx format:check
+      shell: bash
+    - run: pnpm nx affected -t lint test build
+      shell: bash

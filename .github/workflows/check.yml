@@ -1,7 +1,8 @@
 name: Check
 
-# Stage 1 of pipeline.yml: format, lint, test and build of the Nx projects affected since the base
-# commit, and the list of images to build from the same base.
+# Stage 1 of pipeline.yml, one job: checkout, Node and dependencies once, then two composite
+# actions in .github/actions/ on that workspace: quality (format, lint, test and build of the Nx
+# projects affected since the base commit) and affected-images (the list of images to build).
 on:
   workflow_call:
     outputs:
@@ -34,26 +35,14 @@ jobs:
 
       # Base on main: the commit of the last successful pipeline run, so the changes of a failed or
       # cancelled run are checked and built again by the next one. In a PR: where it branched off
-      # main. Named explicitly because this workflow runs inside pipeline.yml.
+      # the PR's base branch (main, or the parent branch of a stacked PR). Named explicitly because this workflow runs inside pipeline.yml.
       - uses: nrwl/nx-set-shas@v5
         with:
           workflow-id: pipeline.yml
 
-      - run: pnpm nx format:check
-      - run: pnpm nx affected -t lint test build
+      # Format, lint, unit tests and build of the affected projects (.github/actions/quality).
+      - uses: ./.github/actions/quality
 
-      # The images of the affected projects. Every image on the "Run workflow" button and when a
-      # file that every image uses but Nx assigns to no project (or only partly sees) changed.
+      # The list of images to build, from the same base (.github/actions/affected-images).
       - id: images
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
-            git diff --name-only "$NX_BASE" "$NX_HEAD" |
-              grep -qxE '\.github/workflows/(pipeline|check|images|deploy)\.yml|tools/scripts/.*|package\.json|pnpm-workspace\.yaml|\.dockerignore'; then
-            projects=all
-          else
-            projects=$(pnpm -s nx show projects --affected --json)
-          fi
-          echo "Affected projects: $projects"
-          images=$(node tools/scripts/affected-images.mjs "$projects")
-          echo "Images to build: $images"
-          echo "images=$images" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/affected-images

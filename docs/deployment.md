@@ -38,11 +38,11 @@ Steps 1–6 and 8 are in place: the app is deployed to OKE (Oracle Kubernetes En
 
 One pipeline, `.github/workflows/pipeline.yml`, runs on pull requests, on pushes to `main` and manually (`workflow_dispatch`), and calls three reusable workflows in order; a stage runs only when the one before succeeded, so a failing check never reaches the cluster:
 
-| Stage    | Workflow     | Does                                                                                                                    |
-| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `check`  | `check.yml`  | `nx format:check`, `nx affected -t lint test build`, and the list of images to build ([below](#which-images-are-built)) |
-| `images` | `images.yml` | builds and pushes those images, the migrate smoke test; skipped when the list is empty (e.g. docs only)                 |
-| `deploy` | `deploy.yml` | `main` only: their new tags into `deploy/k8s` ([step 6](#6-gitops-argo-cd))                                             |
+| Stage    | Workflow     | Does                                                                                                                                                                                                                                                        |
+| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check`  | `check.yml`  | one job: checkout and `pnpm install` once, then the composite actions `.github/actions/quality` (`nx format:check`, `nx affected -t lint test build`) and `.github/actions/affected-images` (the list of images to build, [below](#which-images-are-built)) |
+| `images` | `images.yml` | builds and pushes those images, the migrate smoke test; skipped when the list is empty (e.g. docs only)                                                                                                                                                     |
+| `deploy` | `deploy.yml` | `main` only: their new tags into `deploy/k8s` ([step 6](#6-gitops-argo-cd))                                                                                                                                                                                 |
 
 `.github/dependabot.yml` opens a weekly PR when a GitHub Action used there has a newer version.
 
@@ -55,9 +55,9 @@ The images:
 
 #### Which images are built
 
-- The `check` job gets the base commit from `nrwl/nx-set-shas`: on `main` the commit of the last **successful** run of `pipeline.yml`, so the changes of a failed or cancelled run are checked and built again by the next one; in a PR, where it branched off `main`. It then runs `nx show projects --affected`, and `tools/scripts/affected-images.mjs` turns the projects into the build matrix: each service and `frontend` into its image, `database` into `migrate`. A project's `Dockerfile` lies in its folder, so a change to it counts.
+- The `check` job gets the base commit from `nrwl/nx-set-shas`: on `main` the commit of the last **successful** run of `pipeline.yml`, so the changes of a failed or cancelled run are checked and built again by the next one; in a PR, where it branched off the PR's base branch (`main`, or the parent branch of a stacked PR, so a stacked PR checks and builds only its own changes). It then runs `nx show projects --affected`, and `tools/scripts/affected-images.mjs` turns the projects into the build matrix: each service and `frontend` into its image, `database` into `migrate`. A project's `Dockerfile` lies in its folder, so a change to it counts.
 - Nx's project graph decides: a change in `libs/backend/outbox` rebuilds orders-service, menu-service and kitchen-service; `libs/shared/api-types` every image (`database` imports it in the seed, so `migrate` too, which is harmless: the migrate hook runs on every sync anyway); a change to `pnpm-lock.yaml` every image (Nx's default `projectsAffectedByDependencyUpdates: all`).
-- Every image is built on the "Run workflow" button and when a file changes that the images use but Nx assigns to no project, or only partly sees: the four workflows, `tools/scripts/` (`affected-images.mjs`, `strip-workspace-deps.mjs`), the root `package.json` (Nx ignores e.g. `packageManager`, the pnpm version in every image), `pnpm-workspace.yaml` and `.dockerignore`.
+- Every image is built on the "Run workflow" button and when a file changes that the images use but Nx assigns to no project, or only partly sees: anything in `.github/workflows/` or `.github/actions/`, `tools/scripts/` (`affected-images.mjs`, `strip-workspace-deps.mjs`), the root `package.json` (Nx ignores e.g. `packageManager`, the pnpm version in every image), `pnpm-workspace.yaml` and `.dockerignore`.
 - A new image needs a line in `affected-images.mjs`.
 - Manifests reference images by SHA tag, never `latest`. Every environment deploys the same image; environments differ only in configuration and secrets.
 

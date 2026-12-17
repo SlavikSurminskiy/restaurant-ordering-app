@@ -1,0 +1,29 @@
+name: Affected images
+description: >-
+  The images to build: those of the Nx projects affected between NX_BASE and NX_HEAD, mapped by
+  tools/scripts/affected-images.mjs. Needs the same workspace as the quality action.
+outputs:
+  images:
+    description: The images to build, a JSON array of { name, dockerfile }.
+    value: ${{ steps.images.outputs.images }}
+runs:
+  using: composite
+  steps:
+    # Every image on the "Run workflow" button and when a file changed that every image uses but
+    # Nx assigns to no project (or only partly sees): the CI files themselves, tools/scripts/
+    # (affected-images.mjs, strip-workspace-deps.mjs), the root package.json (e.g. packageManager),
+    # pnpm-workspace.yaml and .dockerignore.
+    - id: images
+      shell: bash
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+          git diff --name-only "$NX_BASE" "$NX_HEAD" |
+            grep -qxE '\.github/(workflows|actions)/.*|tools/scripts/.*|package\.json|pnpm-workspace\.yaml|\.dockerignore'; then
+          projects=all
+        else
+          projects=$(pnpm -s nx show projects --affected --json)
+        fi
+        echo "Affected projects: $projects"
+        images=$(node tools/scripts/affected-images.mjs "$projects")
+        echo "Images to build: $images"
+        echo "images=$images" >> "$GITHUB_OUTPUT"
