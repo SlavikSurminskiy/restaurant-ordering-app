@@ -1,0 +1,11 @@
+# Dependabot opens a pull request every week when a GitHub Action used in .github/workflows has a
+# newer version. It does not update npm dependencies. Those are updated by hand, with one version
+# of each package for the whole repository.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build(ci)

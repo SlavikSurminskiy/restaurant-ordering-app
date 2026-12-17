@@ -1,0 +1,31 @@
+name: Affected images
+description: >-
+  Lists the images to build. An image is built when its Nx project is affected between NX_BASE
+  and NX_HEAD, and tools/scripts/affected-images.mjs maps each project to its image. Runs in the
+  workspace that check.yml prepares.
+outputs:
+  images:
+    description: The images to build, as a JSON array of { name, dockerfile } objects.
+    value: ${{ steps.images.outputs.images }}
+runs:
+  using: composite
+  steps:
+    # Every image is built in two cases. The first is a manual run with the "Run workflow" button.
+    # The second is a change to a file that every image uses but Nx maps to no project, or maps
+    # only in part. These files are the CI files, tools/scripts/, the root package.json,
+    # pnpm-workspace.yaml and .dockerignore. Nx ignores some fields of the root package.json, for
+    # example packageManager, which sets the pnpm version in every image.
+    - id: images
+      shell: bash
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+          git diff --name-only "$NX_BASE" "$NX_HEAD" |
+            grep -qxE '\.github/(workflows|actions)/.*|tools/scripts/.*|package\.json|pnpm-workspace\.yaml|\.dockerignore'; then
+          projects=all
+        else
+          projects=$(pnpm -s nx show projects --affected --json)
+        fi
+        echo "Affected projects: $projects"
+        images=$(node tools/scripts/affected-images.mjs "$projects")
+        echo "Images to build: $images"
+        echo "images=$images" >> "$GITHUB_OUTPUT"

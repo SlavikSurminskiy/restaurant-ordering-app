@@ -1,0 +1,55 @@
+name: Pipeline
+
+# The whole CI/CD process runs in three stages, in this order:
+#   1. check: formatting, lint, unit tests and build of the affected projects, and the list of
+#      images to build.
+#   2. images: builds and pushes those images, and runs the migrate smoke test.
+#   3. deploy: on main only, writes their new tags into deploy/k8s, which Argo CD deploys.
+# Each stage is a reusable workflow in this folder. A stage runs only when the stage before it
+# succeeded, so a failed check never reaches the cluster.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The "Run workflow" button in the Actions tab runs the pipeline on any branch and builds every
+  # image.
+  workflow_dispatch:
+
+# A new push to the same branch cancels the run that is still in progress. On main the next run
+# also builds the changes of the cancelled run, because its base is the last successful run. The
+# base is set in check.yml.
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+# Each stage gets only the permissions it needs, set below. A reusable workflow cannot get more
+# permissions than its caller gives it.
+permissions: {}
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      # nx-set-shas reads the previous runs of this workflow.
+      actions: read
+      contents: read
+
+  images:
+    needs: check
+    # A build matrix cannot be empty.
+    if: needs.check.outputs.images != '[]'
+    uses: ./.github/workflows/images.yml
+    with:
+      images: ${{ needs.check.outputs.images }}
+    permissions:
+      contents: read
+      packages: write
+
+  deploy:
+    needs: [check, images]
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      images: ${{ needs.check.outputs.images }}
+    permissions:
+      contents: write
