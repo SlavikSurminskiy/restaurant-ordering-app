@@ -64,3 +64,17 @@ libs/database            @restaurant/database — Prisma schema/migrations, seed
 - **Kafka / outbox**: menu-service, orders-service and kitchen-service write every event with `tx.menuOutboxEvent.create({ data: menuOutboxEvent(event) })` / `tx.orderOutboxEvent.create(...)` / `tx.kitchenOutboxEvent.create(...)` inside the change's `prisma.$transaction`; the gateway, kitchen-service (`orders.events`) and orders-service (`kitchen.events`) read the topics, each with its own consumer (the gateway: `KafkaEvents`; kitchen-service: `OrderEventsConsumer`; orders-service: `KitchenEventsConsumer`, both a shared group, commit after handling, retries without limit, non-JSON to `<service>.dlq`); nothing goes over HTTP. A new topic needs `kafka-init`, `11-kafka.yaml` and `KafkaTopic`; the gateway reads only `SSE_TOPICS` (`kafka-events.constants.ts`). Every menu event has the key `menu` (one partition, so the order between categories and dishes holds); order events are keyed by the order id. Topics come from `kafka-init` in `docker-compose.yml` (auto-creation is off) and `KafkaTopic` in shared-api-types. `@platformatic/kafka` is ESM-only and loaded through `require()` of ESM (Node 22.12+). Without `KAFKA_BROKERS` the relays do not start and SSE gets no events. In prod Kafka is one Strimzi node (`deploy/k8s/11-kafka.yaml`, topics as `KafkaTopic`s there; operator from `deploy/helm/strimzi-values.yaml`). An autoincrement column needs the sequence grant from `service_roles_use_sequences` (already covers future sequences).
 - **New env variables** must also be added to `.env.example`; `.env` and `.env.*` are git-ignored.
 - `orders-service:serve` opens the Node inspector on 9229, `auth-service:serve` on 9230, `menu-service:serve` on 9231, `realtime-gateway:serve` on 9232, `kitchen-service:serve` on 9233. Leftover dev servers can hold ports 3000–3004/4200/9229–9233 after a run.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues of this repo, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles, each label named as the role (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` at the root, new decisions as ADRs in `docs/adr/`; older decisions stay in `docs/decisions.md`. See `docs/agents/domain.md`.
