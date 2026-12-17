@@ -34,7 +34,7 @@ Open http://localhost:4200 (the services: orders on http://localhost:3000/api, a
 - **Idempotent checkout:** an `Idempotency-Key` per attempt and a unique constraint on the server; the server rejects stale prices with `409 { conflicts }`, and the cart checks itself against the live menu before that.
 - **Layered frontend:** data-access → domain → thin NgRx Signal Stores → pure components.
 
-Details and the reasoning behind each: [docs/decisions.md](docs/decisions.md). Project layout and conventions: [docs/architecture.md](docs/architecture.md).
+Details and the reasoning behind each: [docs/adr/](docs/adr/). Project layout and conventions: [docs/architecture.md](docs/architecture.md).
 
 ## Deliberate simplifications
 

@@ -6,9 +6,8 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`GLOSSARY.md`** at the repo root.
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in.
-- **`docs/decisions.md`**: decisions made before `docs/adr/` existed, grouped by topic. Until they are moved into ADRs, read the sections that touch the area you're about to work in.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved. New decisions go into `docs/adr/`, not into `docs/decisions.md`.
+If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
 ## File structure
 
@@ -18,10 +17,9 @@ Single-context repo:
 /
 ├── GLOSSARY.md
 ├── docs/
-│   ├── adr/
-│   │   ├── 0001-....md
-│   │   └── 0002-....md
-│   └── decisions.md      ← older decisions, not extended
+│   └── adr/
+│       ├── 0001-....md
+│       └── 0002-....md
 ├── apps/
 └── libs/
 ```
@@ -34,6 +32,6 @@ If the concept you need isn't in the glossary yet, that's a signal: either you'r
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR or a decision in `docs/decisions.md`, surface it explicitly rather than silently overriding:
+If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
 
 > _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
