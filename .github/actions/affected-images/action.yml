@@ -1,18 +1,20 @@
 name: Affected images
 description: >-
-  The images to build: those of the Nx projects affected between NX_BASE and NX_HEAD, mapped by
-  tools/scripts/affected-images.mjs. Needs the same workspace as the quality action.
+  Lists the images to build. An image is built when its Nx project is affected between NX_BASE
+  and NX_HEAD, and tools/scripts/affected-images.mjs maps each project to its image. Runs in the
+  workspace that check.yml prepares.
 outputs:
   images:
-    description: The images to build, a JSON array of { name, dockerfile }.
+    description: The images to build, as a JSON array of { name, dockerfile } objects.
     value: ${{ steps.images.outputs.images }}
 runs:
   using: composite
   steps:
-    # Every image on the "Run workflow" button and when a file changed that every image uses but
-    # Nx assigns to no project (or only partly sees): the CI files themselves, tools/scripts/
-    # (affected-images.mjs, strip-workspace-deps.mjs), the root package.json (e.g. packageManager),
-    # pnpm-workspace.yaml and .dockerignore.
+    # Every image is built in two cases. The first is a manual run with the "Run workflow" button.
+    # The second is a change to a file that every image uses but Nx maps to no project, or maps
+    # only in part. These files are the CI files, tools/scripts/, the root package.json,
+    # pnpm-workspace.yaml and .dockerignore. Nx ignores some fields of the root package.json, for
+    # example packageManager, which sets the pnpm version in every image.
     - id: images
       shell: bash
       run: |

@@ -1,8 +1,9 @@
 name: Quality checks
 description: >-
-  Formatting of the whole repository, then lint, unit tests and build of the Nx projects affected
-  between NX_BASE and NX_HEAD. Needs the workspace from check.yml: checkout with history,
-  dependencies installed, NX_BASE/NX_HEAD from nx-set-shas.
+  Checks the formatting of the whole repository, then runs lint, unit tests and build for the Nx
+  projects affected between NX_BASE and NX_HEAD. Runs in the workspace that check.yml prepares,
+  which has a checkout with history, the installed dependencies, and NX_BASE and NX_HEAD from
+  nx-set-shas.
 runs:
   using: composite
   steps:

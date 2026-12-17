@@ -1,13 +1,14 @@
 name: Check
 
-# Stage 1 of pipeline.yml, one job: checkout, Node and dependencies once, then two composite
-# actions in .github/actions/ on that workspace: quality (format, lint, test and build of the Nx
-# projects affected since the base commit) and affected-images (the list of images to build).
+# Stage 1 of pipeline.yml. One job checks out the code and installs Node and the dependencies
+# once. Two composite actions from .github/actions then run in that workspace. The quality action
+# checks the formatting and runs lint, unit tests and build for the Nx projects affected since the
+# base commit. The affected-images action lists the images to build.
 on:
   workflow_call:
     outputs:
       images:
-        description: The images to build, a JSON array of { name, dockerfile } (tools/scripts/affected-images.mjs).
+        description: The images to build, as a JSON array of { name, dockerfile } objects.
         value: ${{ jobs.check.outputs.images }}
 
 jobs:
@@ -22,7 +23,7 @@ jobs:
           fetch-depth: 0
           filter: tree:0
 
-      # pnpm version comes from "packageManager" in package.json.
+      # The pnpm version comes from packageManager in package.json.
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
@@ -30,19 +31,22 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # postinstall generates the Prisma Client with a mock DATABASE_URL; no .env or database needed.
+      # The postinstall script generates the Prisma Client with a mock DATABASE_URL, so the job
+      # needs no .env file and no database.
       - run: pnpm install --frozen-lockfile
 
-      # Base on main: the commit of the last successful pipeline run, so the changes of a failed or
-      # cancelled run are checked and built again by the next one. In a PR: where it branched off
-      # the PR's base branch (main, or the parent branch of a stacked PR). Named explicitly because this workflow runs inside pipeline.yml.
+      # On main the base is the commit of the last successful pipeline run. So the next run checks
+      # and builds the changes of a failed or cancelled run again. In a pull request the base is
+      # the commit where it branched off its base branch. That branch is main, or the parent
+      # branch for a stacked pull request. workflow-id is set because this workflow runs inside
+      # pipeline.yml.
       - uses: nrwl/nx-set-shas@v5
         with:
           workflow-id: pipeline.yml
 
-      # Format, lint, unit tests and build of the affected projects (.github/actions/quality).
+      # Formatting, lint, unit tests and build of the affected projects.
       - uses: ./.github/actions/quality
 
-      # The list of images to build, from the same base (.github/actions/affected-images).
+      # The list of images to build, from the same base commit.
       - id: images
         uses: ./.github/actions/affected-images

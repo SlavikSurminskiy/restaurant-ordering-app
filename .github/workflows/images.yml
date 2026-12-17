@@ -1,20 +1,21 @@
 name: Images
 
-# Stage 2 of pipeline.yml: builds the given images for arm64 (the Oracle Cloud Ampere A1 nodes) and
-# pushes them to GHCR, tagged with the short commit SHA; then, if migrate is among them, runs it
-# against an empty Postgres.
+# Stage 2 of pipeline.yml. It builds the given images for arm64, the architecture of the Oracle
+# Cloud Ampere A1 nodes. It pushes them to GitHub Container Registry with the short commit SHA as
+# the tag. If the migrate image is among them, it then runs that image against an empty Postgres.
 on:
   workflow_call:
     inputs:
       images:
-        description: The images to build, a JSON array of { name, dockerfile } from check.yml.
+        description: The images to build, as a JSON array of { name, dockerfile } objects from check.yml.
         required: true
         type: string
 
 env:
   REGISTRY: ghcr.io/slaviksurminskiy
-  # The commit the images are built from. For a PR it is the branch's last commit, not the
-  # temporary merge commit GitHub creates for the PR (github.sha). deploy.yml uses the same.
+  # The commit to build. For a pull request it is the last commit of the branch, not github.sha,
+  # which is the temporary merge commit that GitHub creates for the pull request. deploy.yml uses
+  # the same value.
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
@@ -39,7 +40,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # BuildKit builder; needed for the GitHub Actions layer cache.
+      # Sets up the BuildKit builder, which the GitHub Actions layer cache needs.
       - uses: docker/setup-buildx-action@v4
 
       - uses: docker/build-push-action@v7
@@ -50,12 +51,14 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/${{ matrix.image.name }}:${{ steps.tag.outputs.short-sha }}
           cache-from: type=gha,scope=${{ matrix.image.name }}
-          # Only main writes the layer cache; PRs read main's. A PR's cache entries are visible only
-          # to that PR's ref, and with every image they filled the repository's 10 GB cache limit.
+          # Only main writes the layer cache, and pull requests read the cache of main. The cache
+          # entries of a pull request are visible only to that pull request. When every pull
+          # request wrote them for every image, they filled the 10 GB cache limit of the repository.
           cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.image.name) || '' }}
 
-  # Runs the pushed migrate image against an empty Postgres: checks that Prisma finds a working
-  # schema engine on arm64 and that the service roles see only their own schema.
+  # Runs the pushed migrate image against an empty Postgres. The job checks that Prisma finds a
+  # working schema engine on arm64. It also checks that the auth_service role reads its own schema
+  # and no other.
   smoke-migrate:
     needs: build
     if: contains(fromJSON(inputs.images).*.name, 'restaurant-migrate')
@@ -81,9 +84,9 @@ jobs:
 
       - name: Check the service roles
         run: |
-          # A role logs in with the password the image set and reads its own schema...
+          # The role logs in with the password that the image set and reads its own schema.
           docker exec -e PGPASSWORD=auth postgres psql -h 127.0.0.1 -U auth_service -d app -c 'SELECT count(*) FROM auth.users'
-          # ...and nothing else.
+          # The role cannot read the schema of another service.
           if docker exec -e PGPASSWORD=auth postgres psql -h 127.0.0.1 -U auth_service -d app -c 'SELECT count(*) FROM orders.orders'; then
             echo 'auth_service can read orders.orders' >&2
             exit 1

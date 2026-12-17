@@ -1,24 +1,29 @@
 name: Pipeline
 
-# The whole CI/CD, in order: check (format, lint, test, build of the affected projects, and the
-# list of images to build) → images (build and push the changed images, migrate smoke test) →
-# deploy (main only: their new tags into deploy/k8s, which Argo CD deploys). Each stage is a
-# reusable workflow next to this file; a stage runs only when the one before succeeded, so a red
-# check never reaches the cluster.
+# The whole CI/CD process runs in three stages, in this order:
+#   1. check: formatting, lint, unit tests and build of the affected projects, and the list of
+#      images to build.
+#   2. images: builds and pushes those images, and runs the migrate smoke test.
+#   3. deploy: on main only, writes their new tags into deploy/k8s, which Argo CD deploys.
+# Each stage is a reusable workflow in this folder. A stage runs only when the stage before it
+# succeeded, so a failed check never reaches the cluster.
 on:
   pull_request:
   push:
     branches: [main]
-  # The "Run workflow" button in the Actions tab, for any branch: builds every image.
+  # The "Run workflow" button in the Actions tab runs the pipeline on any branch and builds every
+  # image.
   workflow_dispatch:
 
 # A new push to the same branch cancels the run that is still in progress. On main the next run
-# builds the cancelled run's changes too: its base is the last successful run (check.yml).
+# also builds the changes of the cancelled run, because its base is the last successful run. The
+# base is set in check.yml.
 concurrency:
   group: pipeline-${{ github.ref }}
   cancel-in-progress: true
 
-# Each stage gets only what it needs below; a reusable workflow can't get more than its caller.
+# Each stage gets only the permissions it needs, set below. A reusable workflow cannot get more
+# permissions than its caller gives it.
 permissions: {}
 
 jobs:
@@ -31,7 +36,7 @@ jobs:
 
   images:
     needs: check
-    # A build matrix may not be empty.
+    # A build matrix cannot be empty.
     if: needs.check.outputs.images != '[]'
     uses: ./.github/workflows/images.yml
     with:
