@@ -1,0 +1,52 @@
+name: Check
+
+# Stage 1 of pipeline.yml. One job checks out the code and installs Node and the dependencies
+# once. Two composite actions from .github/actions then run in that workspace. The quality action
+# checks the formatting and runs lint, unit tests and build for the Nx projects affected since the
+# base commit. The affected-images action lists the images to build.
+on:
+  workflow_call:
+    outputs:
+      images:
+        description: The images to build, as a JSON array of { name, dockerfile } objects.
+        value: ${{ jobs.check.outputs.images }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # nx affected compares against the base commit, so it needs the history.
+          fetch-depth: 0
+          filter: tree:0
+
+      # The pnpm version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # The postinstall script generates the Prisma Client with a mock DATABASE_URL, so the job
+      # needs no .env file and no database.
+      - run: pnpm install --frozen-lockfile
+
+      # On main the base is the commit of the last successful pipeline run. So the next run checks
+      # and builds the changes of a failed or cancelled run again. In a pull request the base is
+      # the commit where it branched off its base branch. That branch is main, or the parent
+      # branch for a stacked pull request. workflow-id is set because this workflow runs inside
+      # pipeline.yml.
+      - uses: nrwl/nx-set-shas@v5
+        with:
+          workflow-id: pipeline.yml
+
+      # Formatting, lint, unit tests and build of the affected projects.
+      - uses: ./.github/actions/quality
+
+      # The list of images to build, from the same base commit.
+      - id: images
+        uses: ./.github/actions/affected-images

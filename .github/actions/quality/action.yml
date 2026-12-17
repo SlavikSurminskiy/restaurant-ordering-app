@@ -1,0 +1,13 @@
+name: Quality checks
+description: >-
+  Checks the formatting of the whole repository, then runs lint, unit tests and build for the Nx
+  projects affected between NX_BASE and NX_HEAD. Runs in the workspace that check.yml prepares,
+  which has a checkout with history, the installed dependencies, and NX_BASE and NX_HEAD from
+  nx-set-shas.
+runs:
+  using: composite
+  steps:
+    - run: pnpm nx format:check
+      shell: bash
+    - run: pnpm nx affected -t lint test build
+      shell: bash
